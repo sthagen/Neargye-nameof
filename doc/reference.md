@@ -4,7 +4,7 @@
 * [`NAMEOF_FULL` obtains full name of variable, function, macro.](#nameof_full)
 * [`NAMEOF_RAW` obtains raw name of variable, function, macro.](#nameof_raw)
 * [`NAMEOF_ENUM` obtains name of enum variable.](#nameof_enum)
-* [`NAMEOF_ENUM_OR` Obtains name of enum variable or default value if enum variable out of range.](#nameof_enum_or)
+* [`NAMEOF_ENUM_OR` obtains name of enum variable or default value if enum variable out of range.](#nameof_enum_or)
 * [`NAMEOF_ENUM_CONST` obtains name of static storage enum variable.](#nameof_enum_const)
 * [`NAMEOF_ENUM_FLAG` obtains name of enum-flags variable.](#nameof_enum_flag)
 * [`NAMEOF_TYPE` obtains type name.](#nameof_type)
@@ -14,7 +14,7 @@
 * [`NAMEOF_FULL_TYPE_EXPR` obtains full type name of expression.](#nameof_full_type_expr)
 * [`NAMEOF_SHORT_TYPE_EXPR` obtains short type name of expression.](#nameof_short_type_expr)
 * [`NAMEOF_TYPE_RTTI` obtains type name, using RTTI.](#nameof_type_rtti)
-* [`NAMEOF_FULL_TYPE_RTTI` obtains short type name, using RTTI.](#nameof_full_type_rtti)
+* [`NAMEOF_FULL_TYPE_RTTI` obtains full type name, using RTTI.](#nameof_full_type_rtti)
 * [`NAMEOF_SHORT_TYPE_RTTI` obtains short type name, using RTTI.](#nameof_short_type_rtti)
 * [`NAMEOF_MEMBER` obtains name of member.](#nameof_member)
 * [`NAMEOF_POINTER` obtains name of a function, a global or class static variable.](#nameof_pointer)
@@ -50,11 +50,13 @@
   #include <nameof.hpp>
   ```
 
+* `std::format` support for `nameof::cstring` is enabled automatically when `<format>` is available. For `fmt`, include `fmt/format.h` before `nameof.hpp`.
+
 ## `NAMEOF`
 
 * Obtains name of variable, function, macro.
 
-* Returns `nameof::cstring` - constexpr implementation of an string. Marked `constexpr` and `noexcept`.
+* Returns `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * If argument does not have name, occurs the compilation error `"Expression does not have a name."`.
 
@@ -76,7 +78,6 @@
 
     // Name of macro.
     NAMEOF(__LINE__) -> "__LINE__"
-    NAMEOF(NAMEOF(structvar)) -> "NAMEOF"
     ```
 
 * Compiler compatibility
@@ -88,7 +89,7 @@
 
 * Obtains full (with template suffix) name of variable, function, macro.
 
-* Returns `nameof::cstring` - constexpr implementation of an string. Marked `constexpr` and `noexcept`.
+* Returns `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * If argument does not have name, occurs the compilation error `"Expression does not have a name."`.
 
@@ -111,7 +112,7 @@
 
 * Obtains raw name of variable, function, macro.
 
-* Returns `nameof::cstring` - constexpr implementation of an string. Marked `constexpr` and `noexcept`.
+* Returns `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * If argument does not have name, occurs the compilation error `"Expression does not have a name."`.
 
@@ -148,7 +149,7 @@
   Visual Studio >= 2017 and C++ >= 17</br>
   GCC >= 9 and C++ >= 17</br>
 
-# `NAMEOF_ENUM_OR`
+## `NAMEOF_ENUM_OR`
 
 * Obtains name of enum variable or default value if enum variable out of range.
 
@@ -173,7 +174,7 @@
 
 * Obtains name of static storage enum variable.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * This version is much lighter on the compile times and is not restricted to the enum_range [limitation](limitations.md#nameof-enum).
 
@@ -202,19 +203,19 @@
 * Examples
 
   ```cpp
-  enum class AnimalFlags { HasClaws = 1 << 0, CanFly = 1 << 1, EatsFish = 1 << 2, Endangered = 1 << 3 };
-  auto flag = AnimalFlags::Endangered;
+  enum AnimalFlags { HasClaws = 1 << 0, CanFly = 1 << 1, EatsFish = 1 << 2, Endangered = 1 << 3 };
+  auto flag = Endangered;
 
   NAMEOF_ENUM_FLAG(flag) -> "Endangered"
-  nameof_enum_flag(flag) -> "Endangered"
+  nameof::nameof_enum_flag(flag) -> "Endangered"
 
-  flag = AnimalFlags::CanFly | AnimalFlags::Endangered;
+  flag = static_cast<AnimalFlags>(CanFly | Endangered);
   NAMEOF_ENUM_FLAG(flag) -> "CanFly|Endangered"
-  nameof_enum_flag(flag) -> "CanFly|Endangered"
-  nameof_enum_flag(flag, '$') -> "CanFly$Endangered"
+  nameof::nameof_enum_flag(flag) -> "CanFly|Endangered"
+  nameof::nameof_enum_flag(flag, '$') -> "CanFly$Endangered"
 
-  NAMEOF_ENUM(HasClaws | CanFly) -> ""
-  nameof_enum(HasClaws | CanFly) -> ""
+  NAMEOF_ENUM(static_cast<AnimalFlags>(HasClaws | CanFly)) -> ""
+  nameof::nameof_enum(static_cast<AnimalFlags>(HasClaws | CanFly)) -> ""
   ```
 
 * Compiler compatibility
@@ -226,7 +227,7 @@
 
 * Obtains type name, reference and cv-qualifiers are ignored.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * In all cases, reference and cv-qualifiers are ignored by `NAMEOF_TYPE` (that is, `NAMEOF_TYPE(const T&) == NAMEOF_TYPE(T)`).
 
@@ -252,7 +253,7 @@
 
 * Obtains full type name, with reference and cv-qualifiers.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * Returns compiler-specific type name.
 
@@ -262,7 +263,7 @@
 
   ```cpp
   using T = const int&;
-  NAMEOF_TYPE(T) -> "const int&"
+  NAMEOF_FULL_TYPE(T) -> "const int&"
   nameof::nameof_full_type<T>() -> "const int&"
   ```
 
@@ -275,7 +276,7 @@
 
 * Obtains short type name.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * Returns compiler-specific type name.
 
@@ -296,9 +297,9 @@
 
 ## `NAMEOF_TYPE_EXPR`
 
-* Obtains string name type of expression, reference and cv-qualifiers are ignored.
+* Obtains type name of expression, reference and cv-qualifiers are ignored.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * Returns compiler-specific type name.
 
@@ -324,7 +325,7 @@
 
 * Obtains full type name of expression, with reference and cv-qualifiers.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * Returns compiler-specific type name.
 
@@ -348,7 +349,7 @@
 
 * Obtains short type name of expression.
 
-* Returns `string_view`. Marked `constexpr` and `noexcept`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type. Marked `constexpr` and `noexcept`.
 
 * Returns compiler-specific type name.
 
@@ -394,9 +395,15 @@
 * Examples
 
   ```cpp
-  volatile const my::detail::Base* ptr = new my::detail::Derived();
+  my::detail::Base* ptr = new my::detail::Derived();
+  volatile const my::detail::Base& cv_ref = *ptr;
   NAMEOF_FULL_TYPE_RTTI(cv_ref) -> "volatile const my::detail::Derived&"
-  ``
+  ```
+
+* Compiler compatibility
+  Clang/LLVM >= 5 and C++ >= 17 and RTTI enabled</br>
+  Visual Studio >= 2017 and C++ >= 17 and RTTI enabled</br>
+  GCC >= 7 and C++ >= 17 and RTTI enabled</br>
 
 ## `NAMEOF_SHORT_TYPE_RTTI`
 
@@ -420,7 +427,7 @@
 
 * Obtains name of member.
 
-* Returns `string_view`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type.
 
 * Examples
 
@@ -430,7 +437,7 @@
   };
   // ..
   NAMEOF_MEMBER(&A::this_is_the_name) -> "this_is_the_name"
-  nameof::nameof_member(&A::this_is_the_name) -> "this_is_the_name"
+  nameof::nameof_member<&A::this_is_the_name>() -> "this_is_the_name"
   ```
 
 * Compiler compatibility
@@ -442,18 +449,19 @@
 
 * Obtains name of a function, a global or class static variable.
 
-* Returns `string_view`.
+* Returns reference to `nameof::cstring`, a constexpr null-terminated string type.
 
 * Examples
   ```cpp
   int someglobalvariable = 0;
+  const int someglobalconstvariable = 42;
   // ..
   NAMEOF_POINTER(&someglobalconstvariable) == "someglobalconstvariable"
-  nameof::nameof_pointer(&someglobalconstvariable) == "someglobalconstvariable"
+  nameof::nameof_pointer<&someglobalconstvariable>() == "someglobalconstvariable"
 
   constexpr auto global_ptr = &someglobalvariable;
-  NAMEOF_POINTER(global_ptr) == "someglobalconstvariable"
-  nameof::nameof_pointer(global_ptr) == "someglobalconstvariable"
+  NAMEOF_POINTER(global_ptr) == "someglobalvariable"
+  nameof::nameof_pointer<global_ptr>() == "someglobalvariable"
   ```
 
 * Compiler compatibility

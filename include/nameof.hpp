@@ -5,7 +5,7 @@
 // | |\  | (_| | | | | | |  __/ (_) | |   | |____|_|   |_|
 // |_| \_|\__,_|_| |_| |_|\___|\___/|_|    \_____|
 // https://github.com/Neargye/nameof
-// version 0.10.5
+// version 0.10.6
 //
 // Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 // SPDX-License-Identifier: MIT
@@ -34,7 +34,7 @@
 
 #define NAMEOF_VERSION_MAJOR 0
 #define NAMEOF_VERSION_MINOR 10
-#define NAMEOF_VERSION_PATCH 5
+#define NAMEOF_VERSION_PATCH 6
 
 #include <array>
 #include <cassert>
@@ -56,6 +56,7 @@
 #if __has_include(<cxxabi.h>)
 #  include <cxxabi.h>
 #  include <cstdlib>
+#  include <memory>
 #endif
 
 #if defined(__clang__)
@@ -127,10 +128,10 @@
 #  define NAMEOF_ENUM_RANGE_MIN -128
 #endif
 
-// Enum value must be less or equals than NAMEOF_ENUM_RANGE_MAX. By default NAMEOF_ENUM_RANGE_MAX = 128.
+// Enum value must be less or equals than NAMEOF_ENUM_RANGE_MAX. By default NAMEOF_ENUM_RANGE_MAX = 127.
 // If need another max range for all enum types by default, redefine the macro NAMEOF_ENUM_RANGE_MAX.
 #if !defined(NAMEOF_ENUM_RANGE_MAX)
-#  define NAMEOF_ENUM_RANGE_MAX 128
+#  define NAMEOF_ENUM_RANGE_MAX 127
 #endif
 
 namespace nameof {
@@ -151,7 +152,7 @@ using std::string;
 
 namespace customize {
 
-// Enum value must be in range [NAMEOF_ENUM_RANGE_MIN, NAMEOF_ENUM_RANGE_MAX]. By default NAMEOF_ENUM_RANGE_MIN = -128, NAMEOF_ENUM_RANGE_MAX = 128.
+// Enum value must be in range [NAMEOF_ENUM_RANGE_MIN, NAMEOF_ENUM_RANGE_MAX]. By default NAMEOF_ENUM_RANGE_MIN = -128, NAMEOF_ENUM_RANGE_MAX = 127.
 // If you need another range for all enum types by default, redefine the macro NAMEOF_ENUM_RANGE_MIN and NAMEOF_ENUM_RANGE_MAX.
 // If you need another range for specific enum type, add specialization enum_range for necessary enum type.
 template <typename E>
@@ -264,13 +265,15 @@ class [[nodiscard]] cstring {
 
   [[nodiscard]] constexpr const char* c_str() const noexcept { return data(); }
 
-  [[nodiscard]] string str() const { return {begin(), end()}; }
+  [[nodiscard]] string str() const { return {data(), size()}; }
 
-  [[nodiscard]] constexpr operator string_view() const noexcept { return {data(), size()}; }
+  [[nodiscard]] constexpr operator string_view() const& noexcept { return {data(), size()}; }
+
+  [[nodiscard]] constexpr operator string_view() const&& noexcept = delete;
 
   [[nodiscard]] constexpr explicit operator const_pointer() const noexcept { return data(); }
 
-  [[nodiscard]] explicit operator string() const { return {begin(), end()}; }
+  [[nodiscard]] explicit operator string() const { return {data(), size()}; }
 
  private:
   template <std::uint16_t... I>
@@ -338,15 +341,17 @@ class [[nodiscard]] cstring<0> {
 
   [[nodiscard]] constexpr const char* c_str() const noexcept { return chars_; }
 
-  [[nodiscard]] string str() const { return {}; }
+  [[nodiscard]] string str() const { return {data(), size()}; }
 
-  [[nodiscard]] constexpr operator string_view() const noexcept { return {}; }
+  [[nodiscard]] constexpr operator string_view() const& noexcept { return {data(), size()}; }
+
+  [[nodiscard]] constexpr operator string_view() const&& noexcept = delete;
 
   [[nodiscard]] constexpr explicit operator const_pointer() const noexcept { return chars_; }
 
-  [[nodiscard]] explicit operator string() const { return {}; }
+  [[nodiscard]] explicit operator string() const { return {data(), size()}; }
 
-private:
+ private:
   static constexpr char chars_[1] = {};
 };
 
@@ -499,6 +504,59 @@ constexpr string_view pretty_name(string_view name, bool remove_suffix = true) n
   return {}; // Invalid name.
 }
 
+constexpr bool enum_name_valid(string_view name) noexcept {
+#if defined(__clang__)
+  constexpr auto anonymous_namespace_size = sizeof("(anonymous namespace)::") - 1;
+  while (name.size() > anonymous_namespace_size &&
+         name[0] == '(' &&
+         name[1] == 'a' &&
+         name[10] == ' ' &&
+         name[20] == ')' &&
+         name[21] == ':' &&
+         name[22] == ':') {
+    name.remove_prefix(anonymous_namespace_size);
+  }
+#elif defined(__GNUC__)
+  constexpr auto gcc_anonymous_namespace_size = sizeof("{anonymous}::") - 1;
+  while (name.size() > gcc_anonymous_namespace_size &&
+         name[0] == '{' &&
+         name[1] == 'a' &&
+         name[10] == '}' &&
+         name[11] == ':' &&
+         name[12] == ':') {
+    name.remove_prefix(gcc_anonymous_namespace_size);
+  }
+  constexpr auto unnamed_namespace_size = sizeof("<unnamed>::") - 1;
+  while (name.size() > unnamed_namespace_size &&
+         name[0] == '<' &&
+         name[1] == 'u' &&
+         name[8] == '>' &&
+         name[9] == ':' &&
+         name[10] == ':') {
+    name.remove_prefix(unnamed_namespace_size);
+  }
+#elif defined(_MSC_VER)
+  constexpr auto msvc_anonymous_namespace_size = sizeof("`anonymous-namespace'::") - 1;
+  while (name.size() > msvc_anonymous_namespace_size &&
+         name[0] == '`' &&
+         name[1] == 'a' &&
+         name[10] == '-' &&
+         name[20] == '\'' &&
+         name[21] == ':' &&
+         name[22] == ':') {
+    name.remove_prefix(msvc_anonymous_namespace_size);
+  }
+#endif
+
+  return name.size() > 0 &&
+         name[0] != '(' &&
+         name[0] != '-' &&
+         !(name[0] >= '0' && name[0] <= '9') &&
+         ((name[0] >= 'a' && name[0] <= 'z') ||
+          (name[0] >= 'A' && name[0] <= 'Z') ||
+          (name[0] == '_'));
+}
+
 #if defined(__cpp_lib_array_constexpr) && __cpp_lib_array_constexpr >= 201603L
 #  define NAMEOF_ARRAY_CONSTEXPR 1
 #else
@@ -566,11 +624,38 @@ constexpr auto n() noexcept {
 #elif defined(_MSC_VER)
     constexpr auto name = pretty_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 17});
 #else
-    constexpr auto name = string_view{};
+    constexpr auto name = string_view{""};
 #endif
     return name;
   } else {
-    return string_view{};
+    return string_view{""};
+  }
+}
+
+template <auto V>
+constexpr bool nv() noexcept {
+  using E = decltype(V);
+  static_assert(is_enum_v<E>, "nameof::detail::nv requires enum type.");
+
+  if constexpr (nameof_enum_supported<E>::value) {
+#if defined(__GNUC__) && !defined(__clang__)
+    constexpr auto prefix = sizeof("constexpr bool nameof::detail::nv() [with auto V = ") - 1;
+    static_assert(sizeof(__PRETTY_FUNCTION__) > prefix + 2, "nameof::detail::nv requires valid __PRETTY_FUNCTION__.");
+    return enum_name_valid({__PRETTY_FUNCTION__ + prefix, sizeof(__PRETTY_FUNCTION__) - prefix - 2});
+#elif defined(__clang__)
+    constexpr auto prefix = sizeof("bool nameof::detail::nv() [V = ") - 1;
+    static_assert(sizeof(__PRETTY_FUNCTION__) > prefix + 2, "nameof::detail::nv requires valid __PRETTY_FUNCTION__.");
+    return enum_name_valid({__PRETTY_FUNCTION__ + prefix, sizeof(__PRETTY_FUNCTION__) - prefix - 2});
+#elif defined(_MSC_VER)
+    constexpr auto prefix = __FUNCSIG__[5] == 'c' ? sizeof("bool const __cdecl nameof::detail::nv<") - 1 : sizeof("bool __cdecl nameof::detail::nv<") - 1;
+    constexpr auto suffix = sizeof(">(void) noexcept") - 1;
+    static_assert(sizeof(__FUNCSIG__) > prefix + suffix + 1, "nameof::detail::nv requires valid __FUNCSIG__.");
+    return enum_name_valid({__FUNCSIG__ + prefix, sizeof(__FUNCSIG__) - prefix - suffix - 1});
+#else
+    return false;
+#endif
+  } else {
+    return false;
   }
 }
 
@@ -599,7 +684,7 @@ constexpr bool is_valid() noexcept {
 #endif
   [[maybe_unused]] constexpr auto custom_name = customize::enum_name<E>(v);
   if constexpr (custom_name.empty()) {
-    return n<E, v>().size() != 0;
+    return nv<v>();
   } else {
     return custom_name.size() != 0;
   }
@@ -665,34 +750,37 @@ constexpr int reflected_max() noexcept {
   T(192)T(193)T(194)T(195)T(196)T(197)T(198)T(199)T(200)T(201)T(202)T(203)T(204)T(205)T(206)T(207)T(208)T(209)T(210)T(211)T(212)T(213)T(214)T(215)T(216)T(217)T(218)T(219)T(220)T(221)T(222)T(223) \
   T(224)T(225)T(226)T(227)T(228)T(229)T(230)T(231)T(232)T(233)T(234)T(235)T(236)T(237)T(238)T(239)T(240)T(241)T(242)T(243)T(244)T(245)T(246)T(247)T(248)T(249)T(250)T(251)T(252)T(253)T(254)T(255)
 
+template <std::size_t N>
+struct valid_count_t {
+  std::size_t count = 0;
+  std::uint16_t offsets[N] = {};
+
+  constexpr void set(std::size_t i) noexcept {
+    offsets[count++] = static_cast<std::uint16_t>(i);
+  }
+};
+
 template <typename E, bool IsFlags, std::size_t Size, int Min, std::size_t I>
-constexpr void valid_count(bool* valid, std::size_t& count) noexcept {
+constexpr void valid_count(valid_count_t<Size>& vc) noexcept {
 #define NAMEOF_ENUM_V(O)                                          \
   if constexpr ((I + O) < Size) {                                 \
     if constexpr (is_valid<E, ualue<E, Min, IsFlags>(I + O)>()) { \
-      valid[I + O] = true;                                        \
-      ++count;                                                    \
+      vc.set(I + O);                                              \
     }                                                             \
   }
 
   NAMEOF_FOR_EACH_256(NAMEOF_ENUM_V)
 
   if constexpr ((I + 256) < Size) {
-    valid_count<E, IsFlags, Size, Min, I + 256>(valid, count);
+    valid_count<E, IsFlags, Size, Min, I + 256>(vc);
   }
 #undef NAMEOF_ENUM_V
 }
 
-template <std::size_t N>
-struct valid_count_t {
-  std::size_t count = 0;
-  bool valid[N] = {};
-};
-
 template <typename E, bool IsFlags, std::size_t Size, int Min>
 constexpr auto valid_count() noexcept {
   valid_count_t<Size> vc;
-  valid_count<E, IsFlags, Size, Min, 0>(vc.valid, vc.count);
+  valid_count<E, IsFlags, Size, Min, 0>(vc);
   return vc;
 }
 
@@ -706,9 +794,13 @@ constexpr auto values() noexcept {
 #else
     E values[vc.count] = {};
 #endif
-    for (std::size_t i = 0, v = 0; v < vc.count; ++i) {
-      if (vc.valid[i]) {
-        values[v++] = value<E, Min, IsFlags>(i);
+    if constexpr (vc.count == Size) {
+      for (std::size_t i = 0; i < vc.count; ++i) {
+        values[i] = value<E, Min, IsFlags>(i);
+      }
+    } else {
+      for (std::size_t i = 0; i < vc.count; ++i) {
+        values[i] = value<E, Min, IsFlags>(vc.offsets[i]);
       }
     }
 #if defined(NAMEOF_ARRAY_CONSTEXPR)
@@ -846,7 +938,7 @@ constexpr auto n() noexcept {
 #elif defined(_MSC_VER)
     constexpr string_view name{__FUNCSIG__ + 63, sizeof(__FUNCSIG__) - 81 - (__FUNCSIG__[sizeof(__FUNCSIG__) - 19] == ' ' ? 1 : 0)};
 #else
-    constexpr auto name = string_view{};
+    constexpr auto name = string_view{""};
 #endif
     return cstring<name.size()>{name};
   } else {
@@ -857,25 +949,18 @@ constexpr auto n() noexcept {
 template <typename... T>
 inline constexpr auto type_name_v = n<T...>();
 
-#if __has_include(<cxxabi.h>)
 template <typename T>
-string nameof_type_rtti(const char* tn) {
-  static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  const auto dmg = abi::__cxa_demangle(tn, nullptr, nullptr, nullptr);
-  const auto name = string{dmg};
-  free(dmg);
-  assert(!name.empty() && "Type does not have a name.");
-
-  return name;
+constexpr auto short_type_name() noexcept {
+  constexpr auto name = pretty_name(type_name_v<T>);
+  static_assert(!name.empty(), "Type does not have a short name.");
+  return cstring<name.size()>{name};
 }
 
 template <typename T>
-string nameof_full_type_rtti(const char* tn) {
-  static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  const auto dmg = abi::__cxa_demangle(tn, nullptr, nullptr, nullptr);
-  auto name = string{dmg};
-  free(dmg);
-  assert(!name.empty() && "Type does not have a name.");
+inline constexpr auto short_type_name_v = short_type_name<T>();
+
+template <typename T>
+string full_type_name(string name) {
   if constexpr (std::is_const_v<std::remove_reference_t<T>>) {
     name = string{"const "}.append(name);
   }
@@ -888,26 +973,64 @@ string nameof_full_type_rtti(const char* tn) {
   if constexpr (std::is_rvalue_reference_v<T>) {
     name.append("&&");
   }
-
   return name;
+}
+
+#if __has_include(<cxxabi.h>)
+using demangle_ptr = std::unique_ptr<char, decltype(&std::free)>;
+
+struct demangled_name {
+  demangle_ptr p;
+  string_view v;
+
+  [[nodiscard]] string_view view() const noexcept { return v; }
+  [[nodiscard]] bool empty() const noexcept { return v.empty(); }
+  [[nodiscard]] string str() const { return {v.data(), v.size()}; }
+};
+
+inline demangled_name demangle(const char* tn) {
+  assert(tn != nullptr);
+  if (tn == nullptr) {
+    return {demangle_ptr{nullptr, &std::free}, string_view{""}};
+  }
+  int status = 0;
+  demangle_ptr p{abi::__cxa_demangle(tn, nullptr, nullptr, &status), &std::free};
+  if (status != 0) {
+    p.reset();
+  }
+  const auto v = p ? string_view{p.get()} : string_view{tn};
+  return {std::move(p), v};
+}
+
+template <typename T>
+string nameof_type_rtti(const char* tn) {
+  static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
+  const auto name = demangle(tn);
+  assert(!name.empty() && "Type does not have a name.");
+  return name.str();
+}
+
+template <typename T>
+string nameof_full_type_rtti(const char* tn) {
+  static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
+  const auto name = demangle(tn);
+  assert(!name.empty() && "Type does not have a name.");
+  return full_type_name<T>(name.str());
 }
 
 template <typename T, enable_if_has_short_name_t<T, int> = 0>
 string nameof_short_type_rtti(const char* tn) {
   static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  const auto dmg = abi::__cxa_demangle(tn, nullptr, nullptr, nullptr);
-  const auto pname = pretty_name(dmg);
-  const auto name = string{pname.data(), pname.size()};
-  free(dmg);
+  const auto full_name = demangle(tn);
+  const auto name = pretty_name(full_name.view());
   assert(!name.empty() && "Type does not have a short name.");
-
-  return name;
+  return {name.data(), name.size()};
 }
 #else
 template <typename T>
 string nameof_type_rtti(const char* tn) {
   static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  const auto name = string_view{tn};
+  const auto name = string_view{tn != nullptr ? tn : ""};
   assert(!name.empty() && "Type does not have a name.");
   return {name.data(), name.size()};
 }
@@ -915,27 +1038,15 @@ string nameof_type_rtti(const char* tn) {
 template <typename T>
 string nameof_full_type_rtti(const char* tn) {
   static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  auto name = string{tn};
+  const auto name = string_view{tn != nullptr ? tn : ""};
   assert(!name.empty() && "Type does not have a name.");
-  if constexpr (std::is_const_v<std::remove_reference_t<T>>) {
-    name = string{"const "}.append(name);
-  }
-  if constexpr (std::is_volatile_v<std::remove_reference_t<T>>) {
-    name = string{"volatile "}.append(name);
-  }
-  if constexpr (std::is_lvalue_reference_v<T>) {
-    name.append(1, '&');
-  }
-  if constexpr (std::is_rvalue_reference_v<T>) {
-    name.append("&&");
-  }
-  return name;
+  return full_type_name<T>({name.data(), name.size()});
 }
 
 template <typename T, enable_if_has_short_name_t<T, int> = 0>
 string nameof_short_type_rtti(const char* tn) {
   static_assert(nameof_type_rtti_supported<T>::value, "nameof::nameof_type_rtti unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  const auto name = pretty_name(tn);
+  const auto name = pretty_name(tn != nullptr ? tn : "");
   assert(!name.empty() && "Type does not have a short name.");
   return {name.data(), name.size()};
 }
@@ -949,10 +1060,9 @@ constexpr auto n() noexcept {
 #if defined(__clang__) || defined(__GNUC__)
     constexpr auto name = pretty_name({__PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 2});
 #elif defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
-    constexpr auto name = pretty_name({__FUNCSIG__,
-                                       sizeof(__FUNCSIG__) - 18 + std::is_member_function_pointer_v<decltype(U)>});
+    constexpr auto name = pretty_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 18 + std::is_member_function_pointer_v<decltype(U)>});
 #else
-    constexpr auto name = string_view{};
+    constexpr auto name = string_view{""};
 #endif
     return cstring<name.size()>{name};
   } else {
@@ -970,12 +1080,12 @@ From get_base_type(Type From::*);
 template <typename T>
 extern T nonexist_object;
 
-template<class T>
+template <typename T>
 struct Store {
-    T v;
+  T v;
 };
 
-template<class T>
+template <typename T>
 Store(T) -> Store<T>;
 
 template <auto V>
@@ -1022,7 +1132,7 @@ constexpr auto p() noexcept {
 #elif defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
     constexpr auto name = pretty_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 17});
 #else
-    constexpr auto name = string_view{};
+    constexpr auto name = string_view{""};
 #endif
     return cstring<name.size()>{name};
   } else {
@@ -1119,7 +1229,7 @@ template <typename E>
 // Obtains name of static storage enum variable.
 // This version is much lighter on the compile times and is not restricted to the enum_range limitation.
 template <auto V, detail::enable_if_enum_t<decltype(V), int> = 0>
-[[nodiscard]] constexpr auto nameof_enum() noexcept {
+[[nodiscard]] constexpr const auto& nameof_enum() noexcept {
   using D = std::decay_t<decltype(V)>;
   static_assert(std::is_enum_v<D>, "nameof::nameof_enum requires member enum type.");
   static_assert(detail::nameof_enum_supported<D>::value, "nameof::nameof_enum unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
@@ -1128,7 +1238,7 @@ template <auto V, detail::enable_if_enum_t<decltype(V), int> = 0>
 
 // Obtains name of type, reference and cv-qualifiers are ignored.
 template <typename T>
-[[nodiscard]] constexpr string_view nameof_type() noexcept {
+[[nodiscard]] constexpr const auto& nameof_type() noexcept {
   using U = detail::identity<detail::remove_cvref_t<T>>;
   static_assert(detail::nameof_type_supported<U>::value, "nameof::nameof_type unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   return detail::type_name_v<U>;
@@ -1136,7 +1246,7 @@ template <typename T>
 
 // Obtains full name of type, with reference and cv-qualifiers.
 template <typename T>
-[[nodiscard]] constexpr string_view nameof_full_type() noexcept {
+[[nodiscard]] constexpr const auto& nameof_full_type() noexcept {
   using U = detail::identity<T>;
   static_assert(detail::nameof_type_supported<U>::value, "nameof::nameof_type unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   return detail::type_name_v<U>;
@@ -1144,18 +1254,16 @@ template <typename T>
 
 // Obtains short name of type.
 template <typename T, detail::enable_if_has_short_name_t<T, int> = 0>
-[[nodiscard]] constexpr auto nameof_short_type() noexcept {
+[[nodiscard]] constexpr const auto& nameof_short_type() noexcept {
   using U = detail::identity<detail::remove_cvref_t<T>>;
   static_assert(detail::nameof_type_supported<U>::value, "nameof::nameof_type unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   static_assert(!std::is_array_v<T> && !std::is_pointer_v<T>, "nameof::nameof_member requires non array and non pointer type.");
-  constexpr string_view name = detail::pretty_name(detail::type_name_v<U>);
-  static_assert(!name.empty(), "Type does not have a short name.");
-  return cstring<name.size()>{name};
+  return detail::short_type_name_v<U>;
 }
 
 // Obtains name of member.
 template <auto V, std::enable_if_t<std::is_member_pointer_v<decltype(V)>, int> = 0>
-[[nodiscard]] constexpr auto nameof_member() noexcept {
+[[nodiscard]] constexpr const auto& nameof_member() noexcept {
   using U = decltype(V);
   static_assert(std::is_member_pointer_v<U>, "nameof::nameof_member requires member pointer type.");
   static_assert(detail::nameof_member_supported<U>::value, "nameof::nameof_member unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
@@ -1164,7 +1272,7 @@ template <auto V, std::enable_if_t<std::is_member_pointer_v<decltype(V)>, int> =
 
 // Obtains name of a function, a global or class static variable.
 template <auto V, std::enable_if_t<std::is_pointer_v<decltype(V)>, int> = 0>
-[[nodiscard]] constexpr auto nameof_pointer() noexcept {
+[[nodiscard]] constexpr const auto& nameof_pointer() noexcept {
   using U = decltype(V);
   static_assert(std::is_pointer_v<U>, "nameof::nameof_pointer requires pointer type.");
   static_assert(detail::nameof_pointer_supported<U>::value, "nameof::nameof_pointer unsupported compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
@@ -1173,28 +1281,28 @@ template <auto V, std::enable_if_t<std::is_pointer_v<decltype(V)>, int> = 0>
 
 } // namespace nameof
 
-#if __has_include(<format>) && defined(__cpp_lib_format)
-#include <format>
+#if __has_include(<format>)
+#  include <format>
 
+#  if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
 template <std::uint16_t N>
 struct std::formatter<nameof::cstring<N>, char> : std::formatter<std::string_view, char> {
-    template <typename FormatContext>
-    auto format(const nameof::cstring<N>& value, FormatContext& ctx) const {
-        return std::formatter<std::string_view, char>::format(std::string_view{value.data(), value.size()}, ctx);
-    }
+  template <typename FormatContext>
+  auto format(const nameof::cstring<N>& value, FormatContext& ctx) const {
+    return std::formatter<std::string_view, char>::format(std::string_view{value.data(), value.size()}, ctx);
+  }
 };
+#  endif
 #endif
 
 
-#if __has_include(<fmt/format.h>) && defined(FMT_VERSION)
-#include <fmt/format.h>
-
+#if defined(FMT_VERSION)
 template <std::uint16_t N>
 struct fmt::formatter<nameof::cstring<N>> : fmt::formatter<fmt::string_view> {
-    template <typename FormatContext>
-    auto format(const nameof::cstring<N>& value, FormatContext& ctx) const {
-        return fmt::formatter<fmt::string_view>::format(fmt::string_view{value.data(), value.size()}, ctx);
-    }
+  template <typename FormatContext>
+  auto format(const nameof::cstring<N>& value, FormatContext& ctx) const {
+    return fmt::formatter<fmt::string_view>::format(fmt::string_view{value.data(), value.size()}, ctx);
+  }
 };
 #endif
 
