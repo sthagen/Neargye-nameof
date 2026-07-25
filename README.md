@@ -1,13 +1,13 @@
-[![Github releases](https://img.shields.io/github/release/Neargye/nameof.svg)](https://github.com/Neargye/nameof/releases)
+[![GitHub releases](https://img.shields.io/github/release/Neargye/nameof.svg)](https://github.com/Neargye/nameof/releases)
 [![Conan package](https://img.shields.io/badge/Conan-package-blueviolet)](https://conan.io/center/recipes/nameof)
-[![Vcpkg package](https://img.shields.io/badge/Vcpkg-package-blueviolet)](https://github.com/microsoft/vcpkg/tree/master/ports/nameof)
+[![vcpkg package](https://img.shields.io/badge/vcpkg-package-blueviolet)](https://github.com/microsoft/vcpkg/tree/master/ports/nameof)
 [![License](https://img.shields.io/github/license/Neargye/nameof.svg)](LICENSE)
 [![Compiler explorer](https://img.shields.io/badge/compiler_explorer-online-blue.svg)](https://godbolt.org/z/s_ecko)
 [![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/badges/StandWithUkraine.svg)](https://stand-with-ukraine.pp.ua)
 
 # Nameof C++
 
-Header-only C++17 library provides nameof macros and functions to simply obtain the name of a variable, type, function, macro, and enum.
+A header-only C++17 library that provides nameof macros and functions for obtaining the name of a variable, type, function, macro, or enum.
 
 If you like this project, please consider donating to one of the funds that help victims of the war in Ukraine: https://u24.gov.ua.
 
@@ -15,11 +15,11 @@ If you like this project, please consider donating to one of the funds that help
 
 * [Reference](doc/reference.md)
 * [Limitations](doc/limitations.md)
-* [Integration](#Integration)
+* [Integration](#integration)
 
 ## [Features & Examples](example/example.cpp)
 
-* Nameof
+* **Nameof**
 
   ```cpp
   // Name of variable.
@@ -41,38 +41,40 @@ If you like this project, please consider donating to one of the funds that help
   // Obtains full name of variable, function, macro.
   NAMEOF_FULL(somevar.some_method<int>()) -> "some_method<int>"
 
-  // Obtains raw name of variable, function, macro.
+  // Obtains raw expression text.
   NAMEOF_RAW(somevar.some_method<int>()) -> "somevar.some_method<int>()"
   ```
 
-* Nameof enum
+* **Nameof enum**
 
   ```cpp
   enum class Color { RED = 1, BLUE = 2, GREEN = 4 };
 
   auto color = Color::RED;
-  // Name of enum variable.
+  // Name of enum value.
   NAMEOF_ENUM(color) -> "RED"
   nameof::nameof_enum(color) -> "RED"
 
-  // Static storage enum variable to string.
-  // This version is much lighter on the compile times and is not restricted to the enum_range limitation.
+  // Name of enum value known at compile time.
+  // This version has a lower compile-time cost and is not restricted by the enum_range limitation.
   NAMEOF_ENUM_CONST(Color::GREEN) -> "GREEN"
   nameof::nameof_enum<Color::GREEN>() -> "GREEN"
 
   enum AnimalFlags { HasClaws = 1, CanFly = 2, EatsFish = 4 };
 
-  // Enum flags variable to string.
+  // Enum flag value to string.
   auto flag = static_cast<AnimalFlags>(CanFly | EatsFish);
   NAMEOF_ENUM_FLAG(flag) -> "CanFly|EatsFish"
   nameof::nameof_enum_flag(flag) -> "CanFly|EatsFish"
 
-  // Obtains name of enum variable or default value if enum variable out of range.
+  // Obtains name of enum value or default value if no name is available.
   NAMEOF_ENUM_OR(Color::GREEN, "none") -> "GREEN"
   NAMEOF_ENUM_OR((Color)0, "none") -> "none"
   ```
 
-* Nameof type
+* **Nameof type**
+
+  Exact type spellings are compiler-specific.
 
   ```cpp
   const my::detail::SomeClass<int>& var_ref = var;
@@ -86,7 +88,7 @@ If you like this project, please consider donating to one of the funds that help
 
   using T = const my::detail::SomeClass<int>&;
   // Name of type.
-  NAMEOF_TYPE(T) ->"my::detail::SomeClass<int>"
+  NAMEOF_TYPE(T) -> "my::detail::SomeClass<int>"
   nameof::nameof_type<T>() -> "my::detail::SomeClass<int>"
   NAMEOF_FULL_TYPE(T) -> "const my::detail::SomeClass<int>&"
   nameof::nameof_full_type<T>() -> "const my::detail::SomeClass<int>&"
@@ -94,7 +96,7 @@ If you like this project, please consider donating to one of the funds that help
   nameof::nameof_short_type<T>() -> "SomeClass"
 
   my::detail::Base* ptr = new my::detail::Derived();
-  // Name of type, using rtti.
+  // Obtains type name using RTTI.
   NAMEOF_TYPE_RTTI(*ptr) -> "my::detail::Derived"
   NAMEOF_FULL_TYPE_RTTI(*ptr) -> "my::detail::Derived&"
   NAMEOF_SHORT_TYPE_RTTI(*ptr) -> "Derived"
@@ -109,40 +111,47 @@ If you like this project, please consider donating to one of the funds that help
   int someglobalvariable = 0;
   const int someglobalconstvariable = 42;
   // Obtains name of a function, a global or class static variable.
-  NAMEOF_POINTER(&someglobalconstvariable) == "someglobalconstvariable"
-  nameof::nameof_pointer<&someglobalconstvariable>() == "someglobalconstvariable"
+  NAMEOF_POINTER(&someglobalconstvariable) -> "someglobalconstvariable"
+  nameof::nameof_pointer<&someglobalconstvariable>() -> "someglobalconstvariable"
 
   constexpr auto global_ptr = &someglobalvariable;
-  NAMEOF_POINTER(global_ptr) == "someglobalvariable"
-  nameof::nameof_pointer<global_ptr>() == "someglobalvariable"
+  NAMEOF_POINTER(global_ptr) -> "someglobalvariable"
+  nameof::nameof_pointer<global_ptr>() -> "someglobalvariable"
   ```
 
 ## Remarks
 
-* Before use, read the [limitations](doc/limitations.md) of functionality.
+* Before use, read the [limitations](doc/limitations.md).
 
 ## Integration
 
-You should add required file [nameof.hpp](include/nameof.hpp).
+To use the library directly, add [nameof.hpp](include/nameof.hpp) to your project.
 
-If you are using [vcpkg](https://github.com/Microsoft/vcpkg/) on your project for external dependencies, then you can use the [nameof package](https://github.com/microsoft/vcpkg/tree/master/ports/nameof).
+With an installed CMake package:
 
-If you are using [Conan](https://www.conan.io/) to manage your dependencies, merely add `nameof/x.y.z` to your conan's requires, where `x.y.z` is the release version you want to use.
+```cmake
+find_package(nameof CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE nameof::nameof)
+```
 
-Archlinux users can install `nameof` by package manager AUR, using the following command: `yay -S nameof`.
+If you use [vcpkg](https://github.com/Microsoft/vcpkg/), install the [nameof package](https://github.com/microsoft/vcpkg/tree/master/ports/nameof).
 
-Alternatively, you can use something like [CPM](https://github.com/TheLartians/CPM) which is based on CMake's `Fetch_Content` module.
+If you use [Conan](https://www.conan.io/) to manage your dependencies, add `nameof/x.y.z` to the `requires` section, where `x.y.z` is the release version you want to use.
+
+Arch Linux users can install `nameof` from the AUR with an AUR helper such as `yay`: `yay -S nameof`.
+
+Alternatively, use [CPM](https://github.com/cpm-cmake/CPM.cmake), which is based on CMake's `FetchContent` module.
 
 ```cmake
 CPMAddPackage(
     NAME nameof
     GITHUB_REPOSITORY Neargye/nameof
-    GIT_TAG x.y.z # Where `x.y.z` is the release version you want to use.
+    GIT_TAG vx.y.z # Replace `x.y.z` with the release version you want to use.
 )
 ```
 
 ## Compiler compatibility
 
-Check in the [reference](doc/reference.md) for each features.
+See the [reference](doc/reference.md) for the compiler requirements of each feature.
 
 ## Licensed under the [MIT License](LICENSE)
