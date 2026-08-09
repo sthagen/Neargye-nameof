@@ -3,18 +3,16 @@
 [![vcpkg package](https://img.shields.io/badge/vcpkg-package-blueviolet)](https://github.com/microsoft/vcpkg/tree/master/ports/nameof)
 [![License](https://img.shields.io/github/license/Neargye/nameof.svg)](LICENSE)
 [![Compiler explorer](https://img.shields.io/badge/compiler_explorer-online-blue.svg)](https://godbolt.org/z/s_ecko)
-[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/badges/StandWithUkraine.svg)](https://stand-with-ukraine.pp.ua)
 
 # Nameof C++
 
 A header-only C++17 library that provides nameof macros and functions for obtaining the name of a variable, type, function, macro, or enum.
 
-If you like this project, please consider donating to one of the funds that help victims of the war in Ukraine: https://u24.gov.ua.
-
 ## Documentation
 
 * [Reference](doc/reference.md)
 * [Limitations](doc/limitations.md)
+* [Custom names](example/example_custom_name.cpp)
 * [Integration](#integration)
 
 ## [Features & Examples](example/example.cpp)
@@ -65,11 +63,12 @@ If you like this project, please consider donating to one of the funds that help
   // Enum flag value to string.
   auto flag = static_cast<AnimalFlags>(CanFly | EatsFish);
   NAMEOF_ENUM_FLAG(flag) -> "CanFly|EatsFish"
-  nameof::nameof_enum_flag(flag) -> "CanFly|EatsFish"
+  nameof::nameof_enum_flag(flag, '$') -> "CanFly$EatsFish"
 
   // Obtains name of enum value or default value if no name is available.
   NAMEOF_ENUM_OR(Color::GREEN, "none") -> "GREEN"
   NAMEOF_ENUM_OR((Color)0, "none") -> "none"
+  nameof::nameof_enum_or(Color::GREEN, "none") -> "GREEN"
   ```
 
 * **Nameof type**
@@ -119,39 +118,41 @@ If you like this project, please consider donating to one of the funds that help
   nameof::nameof_pointer<global_ptr>() -> "someglobalvariable"
   ```
 
-## Remarks
-
-* Before use, read the [limitations](doc/limitations.md).
-
 ## Integration
 
-To use the library directly, add [nameof.hpp](include/nameof.hpp) to your project.
+* **Single header:** add [nameof.hpp](include/nameof.hpp) to your project.
 
-With an installed CMake package:
+* **CMake package:**
 
-```cmake
-find_package(nameof CONFIG REQUIRED)
-target_link_libraries(your_target PRIVATE nameof::nameof)
-```
+  ```cmake
+  find_package(nameof CONFIG REQUIRED)
+  target_link_libraries(your_target PRIVATE nameof::nameof)
+  ```
 
-If you use [vcpkg](https://github.com/Microsoft/vcpkg/), install the [nameof package](https://github.com/microsoft/vcpkg/tree/master/ports/nameof).
+* **vcpkg:** install the [nameof package](https://github.com/microsoft/vcpkg/tree/master/ports/nameof) with `vcpkg install nameof`.
 
-If you use [Conan](https://www.conan.io/) to manage your dependencies, add `nameof/x.y.z` to the `requires` section, where `x.y.z` is the release version you want to use.
+* **[Conan](https://www.conan.io/):** add `nameof/x.y.z` to the `requires` section, where `x.y.z` is the required release version.
 
-Arch Linux users can install `nameof` from the AUR with an AUR helper such as `yay`: `yay -S nameof`.
+* **AUR:** install `nameof` with an AUR helper, for example `yay -S nameof`.
 
-Alternatively, use [CPM](https://github.com/cpm-cmake/CPM.cmake), which is based on CMake's `FetchContent` module.
+* **[CPM](https://github.com/cpm-cmake/CPM.cmake):**
 
-```cmake
-CPMAddPackage(
-    NAME nameof
-    GITHUB_REPOSITORY Neargye/nameof
-    GIT_TAG vx.y.z # Replace `x.y.z` with the release version you want to use.
-)
-```
+  ```cmake
+  CPMAddPackage(
+      NAME nameof
+      GITHUB_REPOSITORY Neargye/nameof
+      GIT_TAG vx.y.z # Replace `x.y.z` with the release version you want to use.
+  )
+  ```
 
 ## Compiler compatibility
 
-See the [reference](doc/reference.md) for the compiler requirements of each feature.
+nameof requires C++17 or newer and supports:
+
+* Clang/LLVM >= 5
+* GCC >= 9
+* Visual Studio >= 2017
+
+See the [reference](doc/reference.md#compiler-compatibility) for feature-specific requirements.
 
 ## Licensed under the [MIT License](LICENSE)

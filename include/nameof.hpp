@@ -44,6 +44,7 @@
 #include <iterator>
 #include <limits>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 
 #if !defined(NAMEOF_USING_ALIAS_STRING)
@@ -61,21 +62,17 @@
 
 #if defined(__clang__)
 #  pragma clang diagnostic push
-#  pragma clang diagnostic ignored "-Wunknown-warning-option"
-#  pragma clang diagnostic ignored "-Wenum-constexpr-conversion"
-#elif defined(__GNUC__)
-#  pragma GCC diagnostic push
-#  pragma GCC diagnostic ignored "-Wstringop-overflow" // Missing terminating nul 'enum_name_v'.
+#  if __has_warning("-Wenum-constexpr-conversion")
+#    pragma clang diagnostic ignored "-Wenum-constexpr-conversion"
+#  endif
 #elif defined(_MSC_VER)
 #  pragma warning(push)
-#  pragma warning(disable : 26495) // Variable 'cstring<N>::chars_' is uninitialized.
-#  pragma warning(disable : 28020) // Arithmetic overflow: Using operator '-' on a 4 byte value and then casting the result to a 8 byte value.
-#  pragma warning(disable : 26451) // The expression '0<=_Param_(1)&&_Param_(1)<=1-1' is not true at this call.
+#  pragma warning(disable : 28020) // Code analysis false positive for bounds-checked enum value arrays.
 #  pragma warning(disable : 4514) // Unreferenced inline function has been removed.
 #endif
 
 // Checks nameof_type compiler compatibility.
-#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 7 || defined(_MSC_VER) && _MSC_VER >= 1910
+#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 9 || defined(_MSC_VER) && _MSC_VER >= 1910
 #  undef  NAMEOF_TYPE_SUPPORTED
 #  define NAMEOF_TYPE_SUPPORTED 1
 #endif
@@ -86,7 +83,7 @@
 #    undef  NAMEOF_TYPE_RTTI_SUPPORTED
 #    define NAMEOF_TYPE_RTTI_SUPPORTED 1
 #  endif
-#elif defined(__GNUC__)
+#elif defined(__GNUC__) && __GNUC__ >= 9
 #  if defined(__GXX_RTTI)
 #    undef  NAMEOF_TYPE_RTTI_SUPPORTED
 #    define NAMEOF_TYPE_RTTI_SUPPORTED 1
@@ -99,13 +96,13 @@
 #endif
 
 // Checks nameof_member compiler compatibility.
-#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 7 || defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
+#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 9 || defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
 #  undef  NAMEOF_MEMBER_SUPPORTED
 #  define NAMEOF_MEMBER_SUPPORTED 1
 #endif
 
 // Checks nameof_pointer compiler compatibility.
-#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 7 || defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
+#if defined(__clang__) && __clang_major__ >= 5 || defined(__GNUC__) && __GNUC__ >= 9 || defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
 #  undef  NAMEOF_POINTER_SUPPORTED
 #  define NAMEOF_POINTER_SUPPORTED 1
 #endif
@@ -160,7 +157,6 @@ struct enum_range {
   static_assert(std::is_enum_v<E>, "nameof::customize::enum_range requires an enum type.");
   inline static constexpr int min = NAMEOF_ENUM_RANGE_MIN;
   inline static constexpr int max = NAMEOF_ENUM_RANGE_MAX;
-  static_assert(max > min, "nameof::customize::enum_range requires max > min.");
 };
 
 static_assert(NAMEOF_ENUM_RANGE_MIN <= 0, "NAMEOF_ENUM_RANGE_MIN must be less than or equal to 0.");
@@ -168,8 +164,6 @@ static_assert(NAMEOF_ENUM_RANGE_MIN > (std::numeric_limits<std::int16_t>::min)()
 
 static_assert(NAMEOF_ENUM_RANGE_MAX > 0, "NAMEOF_ENUM_RANGE_MAX must be greater than 0.");
 static_assert(NAMEOF_ENUM_RANGE_MAX < (std::numeric_limits<std::int16_t>::max)(), "NAMEOF_ENUM_RANGE_MAX must be less than INT16_MAX.");
-
-static_assert(NAMEOF_ENUM_RANGE_MAX > NAMEOF_ENUM_RANGE_MIN, "NAMEOF_ENUM_RANGE_MAX must be greater than NAMEOF_ENUM_RANGE_MIN.");
 
 // If you need custom enum names, specialize enum_name for that enum type.
 template <typename E>
@@ -360,6 +354,15 @@ template <std::uint16_t N>
   return lhs.compare(rhs) == 0;
 }
 
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator==(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  if constexpr (N != M) {
+    return false;
+  } else {
+    return lhs.compare(string_view{rhs.data(), rhs.size()}) == 0;
+  }
+}
+
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator==(string_view lhs, const cstring<N>& rhs) noexcept {
   return lhs.compare(rhs) == 0;
@@ -368,6 +371,11 @@ template <std::uint16_t N>
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator!=(const cstring<N>& lhs, string_view rhs) noexcept {
   return lhs.compare(rhs) != 0;
+}
+
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator!=(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  return !(lhs == rhs);
 }
 
 template <std::uint16_t N>
@@ -380,6 +388,11 @@ template <std::uint16_t N>
   return lhs.compare(rhs) > 0;
 }
 
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator>(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  return lhs.compare(string_view{rhs.data(), rhs.size()}) > 0;
+}
+
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator>(string_view lhs, const cstring<N>& rhs) noexcept {
   return lhs.compare(rhs) > 0;
@@ -388,6 +401,11 @@ template <std::uint16_t N>
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator>=(const cstring<N>& lhs, string_view rhs) noexcept {
   return lhs.compare(rhs) >= 0;
+}
+
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator>=(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  return lhs.compare(string_view{rhs.data(), rhs.size()}) >= 0;
 }
 
 template <std::uint16_t N>
@@ -400,6 +418,11 @@ template <std::uint16_t N>
   return lhs.compare(rhs) < 0;
 }
 
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator<(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  return lhs.compare(string_view{rhs.data(), rhs.size()}) < 0;
+}
+
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator<(string_view lhs, const cstring<N>& rhs) noexcept {
   return lhs.compare(rhs) < 0;
@@ -408,6 +431,11 @@ template <std::uint16_t N>
 template <std::uint16_t N>
 [[nodiscard]] constexpr bool operator<=(const cstring<N>& lhs, string_view rhs) noexcept {
   return lhs.compare(rhs) <= 0;
+}
+
+template <std::uint16_t N, std::uint16_t M>
+[[nodiscard]] constexpr bool operator<=(const cstring<N>& lhs, const cstring<M>& rhs) noexcept {
+  return lhs.compare(string_view{rhs.data(), rhs.size()}) <= 0;
 }
 
 template <std::uint16_t N>
@@ -424,6 +452,19 @@ std::basic_ostream<Char, Traits>& operator<<(std::basic_ostream<Char, Traits>& o
 }
 
 namespace detail {
+
+constexpr bool is_name_char(char c) noexcept {
+  return (c >= '0' && c <= '9') ||
+         (c >= 'a' && c <= 'z') ||
+         (c >= 'A' && c <= 'Z') ||
+         (c == '_');
+}
+
+constexpr bool is_name_start(char c) noexcept {
+  return (c >= 'a' && c <= 'z') ||
+         (c >= 'A' && c <= 'Z') ||
+         (c == '_');
+}
 
 constexpr string_view pretty_name(string_view name, bool remove_suffix = true) noexcept {
   if (name.size() >= 1 && (name[0] == '"' || name[0] == '\'')) {
@@ -448,6 +489,9 @@ constexpr string_view pretty_name(string_view name, bool remove_suffix = true) n
       ++s;
       continue;
     } else if (name[i - 1] == '(') {
+      if (h == 0) {
+        return {};
+      }
       --h;
       ++s;
       continue;
@@ -469,6 +513,9 @@ constexpr string_view pretty_name(string_view name, bool remove_suffix = true) n
       ++s;
       continue;
     } else if (name[i - 1] == '<') {
+      if (h == 0) {
+        return {};
+      }
       --h;
       ++s;
       continue;
@@ -483,10 +530,7 @@ constexpr string_view pretty_name(string_view name, bool remove_suffix = true) n
   }
 
   for (std::size_t i = name.size() - s; i > 0; --i) {
-    if (!((name[i - 1] >= '0' && name[i - 1] <= '9') ||
-          (name[i - 1] >= 'a' && name[i - 1] <= 'z') ||
-          (name[i - 1] >= 'A' && name[i - 1] <= 'Z') ||
-          (name[i - 1] == '_'))) {
+    if (!is_name_char(name[i - 1])) {
       name.remove_prefix(i);
       break;
     }
@@ -495,14 +539,57 @@ constexpr string_view pretty_name(string_view name, bool remove_suffix = true) n
     name.remove_suffix(s);
   }
 
-  if (name.size() > 0 && ((name[0] >= 'a' && name[0] <= 'z') ||
-                          (name[0] >= 'A' && name[0] <= 'Z') ||
-                          (name[0] == '_'))) {
+  if (!name.empty() && is_name_start(name[0])) {
     return name;
   }
 
   return {}; // Invalid name.
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+constexpr string_view pretty_member_name(string_view signature) noexcept {
+  std::size_t template_begin = 0;
+  for (; template_begin < signature.size() && signature[template_begin] != '<'; ++template_begin) {}
+  if (template_begin == signature.size()) {
+    return {};
+  }
+
+  for (std::size_t i = template_begin + 1; i + 2 < signature.size(); ++i) {
+    if (signature[i] != ':' || signature[i + 1] != ':' || !is_name_start(signature[i + 2])) {
+      continue;
+    }
+
+    const auto name_begin = i + 2;
+    auto name_end = name_begin + 1;
+    while (name_end < signature.size() && is_name_char(signature[name_end])) {
+      ++name_end;
+    }
+
+    auto parameter_begin = name_end;
+    if (parameter_begin < signature.size() && signature[parameter_begin] == '<') {
+      std::size_t depth = 0;
+      do {
+        if (signature[parameter_begin] == '<') {
+          ++depth;
+        } else if (signature[parameter_begin] == '>') {
+          --depth;
+        }
+        ++parameter_begin;
+      } while (parameter_begin < signature.size() && depth > 0);
+
+      if (depth > 0) {
+        return {};
+      }
+    }
+
+    if (parameter_begin < signature.size() && signature[parameter_begin] == '(') {
+      return string_view{signature.data() + name_begin, name_end - name_begin};
+    }
+  }
+
+  return {};
+}
+#endif
 
 constexpr bool enum_name_valid(string_view name) noexcept {
 #if defined(__clang__)
@@ -548,13 +635,7 @@ constexpr bool enum_name_valid(string_view name) noexcept {
   }
 #endif
 
-  return name.size() > 0 &&
-         name[0] != '(' &&
-         name[0] != '-' &&
-         !(name[0] >= '0' && name[0] <= '9') &&
-         ((name[0] >= 'a' && name[0] <= 'z') ||
-          (name[0] >= 'A' && name[0] <= 'Z') ||
-          (name[0] == '_'));
+  return !name.empty() && is_name_start(name[0]);
 }
 
 #if defined(__cpp_lib_array_constexpr) && __cpp_lib_array_constexpr >= 201603L
@@ -570,34 +651,31 @@ template <typename L, typename R>
 constexpr bool cmp_less(L lhs, R rhs) noexcept {
   static_assert(std::is_integral_v<L> && std::is_integral_v<R>, "nameof::detail::cmp_less requires integral types.");
 
-  if constexpr (std::is_signed_v<L> == std::is_signed_v<R>) {
-    // If same signedness (both signed or both unsigned).
-    return lhs < rhs;
-  } else if constexpr (std::is_same_v<L, bool>) { // bool special case
+  if constexpr (std::is_same_v<L, bool> && std::is_same_v<R, bool>) {
+    return static_cast<unsigned char>(lhs) < static_cast<unsigned char>(rhs);
+  } else if constexpr (std::is_same_v<L, bool>) {
     return static_cast<R>(lhs) < rhs;
-  } else if constexpr (std::is_same_v<R, bool>) { // bool special case
+  } else if constexpr (std::is_same_v<R, bool>) {
     return lhs < static_cast<L>(rhs);
+  } else if constexpr (std::is_signed_v<L> == std::is_signed_v<R>) {
+    return lhs < rhs;
   } else if constexpr (std::is_signed_v<R>) {
-    // If 'right' is negative, then result is 'false', otherwise cast & compare.
-    return rhs > 0 && lhs < static_cast<std::make_unsigned_t<R>>(rhs);
+    using C = std::common_type_t<std::make_unsigned_t<L>, std::make_unsigned_t<R>>;
+    return rhs > 0 && static_cast<C>(lhs) < static_cast<C>(rhs);
   } else {
-    // If 'left' is negative, then result is 'true', otherwise cast & compare.
-    return lhs < 0 || static_cast<std::make_unsigned_t<L>>(lhs) < rhs;
+    using C = std::common_type_t<std::make_unsigned_t<L>, std::make_unsigned_t<R>>;
+    return lhs < 0 || static_cast<C>(lhs) < static_cast<C>(rhs);
   }
 }
 
 template <typename J>
 constexpr J log2(J value) noexcept {
-  static_assert(std::is_integral_v<J>, "nameof::detail::log2 requires an integral type.");
+  static_assert(std::is_integral_v<J> && !std::is_same_v<J, bool>, "nameof::detail::log2 requires a non-bool integral type.");
 
-  if constexpr (std::is_same_v<J, bool>) { // bool special case
-    return assert(false), value;
-  } else {
-    auto ret = J{0};
-    for (; value > J{1}; value >>= J{1}, ++ret) {}
+  auto ret = J{0};
+  for (; value > J{1}; value >>= J{1}, ++ret) {}
 
-    return ret;
-  }
+  return ret;
 }
 
 template <typename T>
@@ -608,11 +686,14 @@ struct nameof_enum_supported
     : std::false_type {};
 #endif
 
+template <typename T>
+using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
+
 template <typename T, typename R>
-using enable_if_enum_t = std::enable_if_t<std::is_enum_v<std::decay_t<T>>, R>;
+using enable_if_enum_t = std::enable_if_t<std::is_enum_v<remove_cvref_t<T>>, R>;
 
 template <typename T>
-inline constexpr bool is_enum_v = std::is_enum_v<T> && std::is_same_v<T, std::decay_t<T>>;
+inline constexpr bool is_enum_v = std::is_enum_v<T> && std::is_same_v<T, remove_cvref_t<T>>;
 
 template <typename E, E V>
 constexpr auto n() noexcept {
@@ -692,12 +773,13 @@ constexpr bool is_valid() noexcept {
 
 template <typename E, int O, bool IsFlags, typename U = std::underlying_type_t<E>>
 constexpr U ualue(std::size_t i) noexcept {
-  if constexpr (std::is_same_v<U, bool>) { // bool special case
-    static_assert(O == 0, "nameof::detail::ualue requires a valid offset.");
-
-    return static_cast<U>(i);
-  } else if constexpr (IsFlags) {
-    return static_cast<U>(U{1} << static_cast<U>(static_cast<int>(i) + O));
+  if constexpr (IsFlags) {
+    if constexpr (std::is_same_v<U, bool>) {
+      static_cast<void>(i);
+      return true;
+    } else {
+      return static_cast<U>(U{1} << static_cast<U>(static_cast<int>(i) + O));
+    }
   } else {
     return static_cast<U>(static_cast<int>(i) + O);
   }
@@ -752,7 +834,7 @@ constexpr int reflected_max() noexcept {
 
 template <std::size_t N>
 struct valid_count_t {
-  std::size_t count = 0;
+  std::uint16_t count = 0;
   std::uint16_t offsets[N] = {};
 
   constexpr void set(std::size_t i) noexcept {
@@ -817,11 +899,19 @@ template <typename E, bool IsFlags, typename U = std::underlying_type_t<E>>
 constexpr auto values() noexcept {
   constexpr auto min = reflected_min<E, IsFlags>();
   constexpr auto max = reflected_max<E, IsFlags>();
-  constexpr auto range_size = max - min + 1;
-  static_assert(range_size > 0, "nameof::customize::enum_range must contain at least one value.");
-  static_assert(range_size < (std::numeric_limits<std::uint16_t>::max)(), "nameof::customize::enum_range must contain fewer than UINT16_MAX values.");
+  constexpr bool valid_range = min <= max;
+  constexpr auto range_span = static_cast<std::uintmax_t>(max) - static_cast<std::uintmax_t>(min);
+  constexpr auto max_range_size = static_cast<std::uintmax_t>((std::numeric_limits<std::uint16_t>::max)());
+  constexpr bool valid_size = range_span < max_range_size - 1;
+  static_assert(valid_range, "nameof::customize::enum_range must contain at least one value.");
+  static_assert(!valid_range || valid_size, "nameof::customize::enum_range must contain fewer than UINT16_MAX values.");
 
-  return values<E, IsFlags, range_size, min>();
+  if constexpr (valid_range && valid_size) {
+    constexpr auto range_size = static_cast<std::size_t>(range_span + 1);
+    return values<E, IsFlags, range_size, min>();
+  } else {
+    return std::array<E, 0>{};
+  }
 }
 
 template <typename E, bool IsFlags = false>
@@ -865,7 +955,9 @@ inline constexpr bool is_sparse_v = is_sparse<E, IsFlags>();
 
 template <typename E, bool IsFlags = false, typename U = std::underlying_type_t<E>>
 constexpr E enum_value(std::size_t i) noexcept {
-  if constexpr (is_sparse_v<E, IsFlags>) {
+  if constexpr (std::is_same_v<U, bool>) {
+    return values_v<E, IsFlags>[i];
+  } else if constexpr (is_sparse_v<E, IsFlags>) {
     return values_v<E, IsFlags>[i];
   } else {
     constexpr auto min = IsFlags ? log2(min_v<E, IsFlags>) : min_v<E, IsFlags>;
@@ -916,11 +1008,8 @@ template <typename T>
 using identity = T;
 #endif
 
-template <typename T>
-using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
-
 template <typename T, typename R>
-using enable_if_has_short_name_t = std::enable_if_t<!std::is_array_v<T> && !std::is_pointer_v<T>, R>;
+using enable_if_has_short_name_t = std::enable_if_t<!std::is_array_v<remove_cvref_t<T>> && !std::is_pointer_v<remove_cvref_t<T>>, R>;
 
 template <typename... T>
 constexpr auto n() noexcept {
@@ -961,17 +1050,23 @@ inline constexpr auto short_type_name_v = short_type_name<T>();
 
 template <typename T>
 string full_type_name(string name) {
-  if constexpr (std::is_const_v<std::remove_reference_t<T>>) {
-    name = string{"const "}.append(name);
-  }
-  if constexpr (std::is_volatile_v<std::remove_reference_t<T>>) {
-    name = string{"volatile "}.append(name);
+  using U = std::remove_reference_t<T>;
+  if constexpr (std::is_const_v<U> || std::is_volatile_v<U>) {
+    string qualified_name;
+    if constexpr (std::is_volatile_v<U>) {
+      qualified_name.append("volatile ", 9);
+    }
+    if constexpr (std::is_const_v<U>) {
+      qualified_name.append("const ", 6);
+    }
+    qualified_name.append(name);
+    name = std::move(qualified_name);
   }
   if constexpr (std::is_lvalue_reference_v<T>) {
     name.append(1, '&');
   }
   if constexpr (std::is_rvalue_reference_v<T>) {
-    name.append("&&");
+    name.append("&&", 2);
   }
   return name;
 }
@@ -1060,7 +1155,9 @@ constexpr auto n() noexcept {
 #if defined(__clang__) || defined(__GNUC__)
     constexpr auto name = pretty_name({__PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 2});
 #elif defined(_MSC_VER) && defined(_MSVC_LANG) && _MSVC_LANG >= 202002L
-    constexpr auto name = pretty_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 18 + std::is_member_function_pointer_v<decltype(U)>});
+    constexpr auto name = std::is_member_function_pointer_v<decltype(U)>
+                            ? pretty_member_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 1})
+                            : pretty_name({__FUNCSIG__, sizeof(__FUNCSIG__) - 18});
 #else
     constexpr auto name = string_view{""};
 #endif
@@ -1163,21 +1260,23 @@ inline constexpr bool is_nameof_enum_supported = detail::nameof_enum_supported<v
 // Obtains name of enum value.
 template <typename E>
 [[nodiscard]] constexpr auto nameof_enum(E value) noexcept -> detail::enable_if_enum_t<E, string_view> {
-  using D = std::decay_t<E>;
+  using D = detail::remove_cvref_t<E>;
   using U = std::underlying_type_t<D>;
   static_assert(detail::nameof_enum_supported<D>::value, "nameof::nameof_enum is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   static_assert(detail::count_v<D> > 0, "nameof::nameof_enum requires at least one reflected enum value in the configured range.");
 
-  if constexpr (detail::is_sparse_v<D>) {
-    for (std::size_t i = 0; i < detail::count_v<D>; ++i) {
-      if (detail::enum_value<D>(i) == value) {
-        return detail::names_v<D>[i];
+  if constexpr (detail::count_v<D> > 0) {
+    if constexpr (detail::is_sparse_v<D>) {
+      for (std::size_t i = 0; i < detail::count_v<D>; ++i) {
+        if (detail::enum_value<D>(i) == value) {
+          return detail::names_v<D>[i];
+        }
       }
-    }
-  } else {
-    const auto v = static_cast<U>(value);
-    if (v >= detail::min_v<D> && v <= detail::max_v<D>) {
-      return detail::names_v<D>[static_cast<std::size_t>(v - detail::min_v<D>)];
+    } else {
+      const auto v = static_cast<U>(value);
+      if (v >= detail::min_v<D> && v <= detail::max_v<D>) {
+        return detail::names_v<D>[static_cast<std::size_t>(v - detail::min_v<D>)];
+      }
     }
   }
   return string_view{""};
@@ -1186,13 +1285,15 @@ template <typename E>
 // Obtains name of enum value or default value if no name is available.
 template <typename E>
 [[nodiscard]] auto nameof_enum_or(E value, string_view default_value) -> detail::enable_if_enum_t<E, string> {
-  using D = std::decay_t<E>;
+  using D = detail::remove_cvref_t<E>;
   static_assert(detail::nameof_enum_supported<D>::value, "nameof::nameof_enum_or is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
 
   if constexpr (detail::count_v<D> > 0) {
     if (auto v = nameof_enum<D>(value); !v.empty()) {
       return string{v.data(), v.size()};
     }
+  } else {
+    static_cast<void>(value);
   }
   return string{default_value.data(), default_value.size()};
 }
@@ -1200,7 +1301,7 @@ template <typename E>
 // Obtains name of enum flag value.
 template <typename E>
 [[nodiscard]] auto nameof_enum_flag(E value, char sep = '|') -> detail::enable_if_enum_t<E, string> {
-  using D = std::decay_t<E>;
+  using D = detail::remove_cvref_t<E>;
   using U = std::underlying_type_t<D>;
   static_assert(detail::nameof_enum_supported<D>::value, "nameof::nameof_enum_flag is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   static_assert(detail::count_v<D, true> > 0, "nameof::nameof_enum_flag requires at least one reflected single-bit enumerator.");
@@ -1231,8 +1332,7 @@ template <typename E>
 // This version has a lower compile-time cost and is not restricted by the enum_range limitation.
 template <auto V, detail::enable_if_enum_t<decltype(V), int> = 0>
 [[nodiscard]] constexpr const auto& nameof_enum() noexcept {
-  using D = std::decay_t<decltype(V)>;
-  static_assert(std::is_enum_v<D>, "nameof::nameof_enum requires an enum type.");
+  using D = decltype(V);
   static_assert(detail::nameof_enum_supported<D>::value, "nameof::nameof_enum is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   return detail::enum_name_v<D, V>;
 }
@@ -1258,7 +1358,6 @@ template <typename T, detail::enable_if_has_short_name_t<T, int> = 0>
 [[nodiscard]] constexpr const auto& nameof_short_type() noexcept {
   using U = detail::identity<detail::remove_cvref_t<T>>;
   static_assert(detail::nameof_type_supported<U>::value, "nameof::nameof_short_type is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
-  static_assert(!std::is_array_v<T> && !std::is_pointer_v<T>, "nameof::nameof_short_type requires a non-array, non-pointer type.");
   return detail::short_type_name_v<U>;
 }
 
@@ -1266,7 +1365,6 @@ template <typename T, detail::enable_if_has_short_name_t<T, int> = 0>
 template <auto V, std::enable_if_t<std::is_member_pointer_v<decltype(V)>, int> = 0>
 [[nodiscard]] constexpr const auto& nameof_member() noexcept {
   using U = decltype(V);
-  static_assert(std::is_member_pointer_v<U>, "nameof::nameof_member requires a member pointer type.");
   static_assert(detail::nameof_member_supported<U>::value, "nameof::nameof_member is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   return detail::member_name_v<V>;
 }
@@ -1275,14 +1373,13 @@ template <auto V, std::enable_if_t<std::is_member_pointer_v<decltype(V)>, int> =
 template <auto V, std::enable_if_t<std::is_pointer_v<decltype(V)>, int> = 0>
 [[nodiscard]] constexpr const auto& nameof_pointer() noexcept {
   using U = decltype(V);
-  static_assert(std::is_pointer_v<U>, "nameof::nameof_pointer requires a pointer type.");
   static_assert(detail::nameof_pointer_supported<U>::value, "nameof::nameof_pointer is not supported by this compiler (https://github.com/Neargye/nameof#compiler-compatibility).");
   return detail::pointer_name_v<V>;
 }
 
 } // namespace nameof
 
-#if __has_include(<format>)
+#if __has_include(<format>) && ((defined(_MSVC_LANG) && _MSVC_LANG >= 202002L) || __cplusplus >= 202002L)
 #  include <format>
 
 #  if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
@@ -1334,7 +1431,7 @@ struct fmt::formatter<nameof::cstring<N>> : fmt::formatter<fmt::string_view> {
   return _nameof_raw; }()
 
 // Obtains name of enum value.
-#define NAMEOF_ENUM(...) ::nameof::nameof_enum<::std::decay_t<decltype(__VA_ARGS__)>>(__VA_ARGS__)
+#define NAMEOF_ENUM(...) ::nameof::nameof_enum(__VA_ARGS__)
 
 // Obtains name of enum value or default value if no name is available.
 #define NAMEOF_ENUM_OR(...) ::nameof::nameof_enum_or(__VA_ARGS__)
@@ -1344,7 +1441,7 @@ struct fmt::formatter<nameof::cstring<N>> : fmt::formatter<fmt::string_view> {
 #define NAMEOF_ENUM_CONST(...) ::nameof::nameof_enum<__VA_ARGS__>()
 
 // Obtains name of enum flag value.
-#define NAMEOF_ENUM_FLAG(...) ::nameof::nameof_enum_flag<::std::decay_t<decltype(__VA_ARGS__)>>(__VA_ARGS__)
+#define NAMEOF_ENUM_FLAG(...) ::nameof::nameof_enum_flag(__VA_ARGS__)
 
 // Obtains type name; reference and cv-qualifiers are ignored.
 #define NAMEOF_TYPE(...) ::nameof::nameof_type<__VA_ARGS__>()
@@ -1379,10 +1476,11 @@ struct fmt::formatter<nameof::cstring<N>> : fmt::formatter<fmt::string_view> {
 // Obtains name of a function, a global or class static variable.
 #define NAMEOF_POINTER(...) ::nameof::nameof_pointer<__VA_ARGS__>()
 
+#undef NAMEOF_ARRAY_CONSTEXPR
+#undef NAMEOF_FOR_EACH_256
+
 #if defined(__clang__)
 #  pragma clang diagnostic pop
-#elif defined(__GNUC__)
-#  pragma GCC diagnostic pop
 #elif defined(_MSC_VER)
 #  pragma warning(pop)
 #endif

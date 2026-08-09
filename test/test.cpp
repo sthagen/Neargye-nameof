@@ -1,24 +1,6 @@
 // Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2018 - 2026 Daniil Goncharov <neargye@gmail.com>.
-//
-// Permission is hereby  granted, free of charge, to any  person obtaining a copy
-// of this software and associated  documentation files (the "Software"), to deal
-// in the Software  without restriction, including without  limitation the rights
-// to  use, copy,  modify, merge,  publish, distribute,  sublicense, and/or  sell
-// copies  of  the Software,  and  to  permit persons  to  whom  the Software  is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE  IS PROVIDED "AS  IS", WITHOUT WARRANTY  OF ANY KIND,  EXPRESS OR
-// IMPLIED,  INCLUDING BUT  NOT  LIMITED TO  THE  WARRANTIES OF  MERCHANTABILITY,
-// FITNESS FOR  A PARTICULAR PURPOSE AND  NONINFRINGEMENT. IN NO EVENT  SHALL THE
-// AUTHORS  OR COPYRIGHT  HOLDERS  BE  LIABLE FOR  ANY  CLAIM,  DAMAGES OR  OTHER
-// LIABILITY, WHETHER IN AN ACTION OF  CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE  OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
@@ -28,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 #if __has_include(<fmt/format.h>)
 #  include <fmt/format.h>
@@ -36,9 +19,24 @@
 #  endif
 #endif
 
+#if defined(NAMEOF_TEST_REQUIRE_FMT) && !defined(NAMEOF_TEST_HAS_FMT_FORMAT)
+#  error "NAMEOF_TEST_REQUIRE_FMT requires <fmt/format.h>."
+#endif
+
+#if !defined(_MSC_VER)
+#  include <complex.h>
+#  if !defined(I)
+#    define I (0)
+#  endif
+#endif
+
 #define NAMEOF_ENUM_RANGE_MIN -120
 #define NAMEOF_ENUM_RANGE_MAX 120
 #include <nameof.hpp>
+
+#if !defined(_MSC_VER) && defined(I)
+#  undef I
+#endif
 
 #if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
 #  define NAMEOF_TEST_HAS_STD_FORMAT 1
@@ -63,6 +61,23 @@ struct SomeStruct {
 
   static int somestaticfield;
   constexpr static int someotherstaticfield = 21;
+};
+
+struct QualifiedMembers {
+  void const_member() const;
+  void volatile_member() volatile;
+  void lvalue_member() &;
+  void rvalue_member() &&;
+  void noexcept_member() noexcept;
+  void combined_member() const& noexcept;
+
+  template <typename T>
+  void template_member() const;
+};
+
+struct OperatorMembers {
+  int operator+(int) const;
+  operator int() const;
 };
 
 struct NameOfTest {
@@ -125,12 +140,24 @@ enum class BigFlags : std::uint64_t {
   D = (static_cast<std::uint64_t>(0x1) << 63),
 };
 
+enum class BoolEnum : bool { Off = false, On = true };
+
+enum class BoolFlag : bool { On = true };
+
+enum class BoolRange : bool { On = true };
+
 template <>
 struct nameof::customize::enum_range<number> {
   static_assert(std::is_enum_v<number>, "nameof::enum_range<number> requires enum type.");
   static constexpr int min = 100;
   static constexpr int max = 300;
   static_assert(max > min, "nameof::enum_range<number> requires max > min.");
+};
+
+template <>
+struct nameof::customize::enum_range<BoolRange> {
+  static constexpr int min = 1;
+  static constexpr int max = 1;
 };
 
 enum class OutOfRange {
@@ -169,6 +196,43 @@ constexpr nameof::string_view nameof::customize::enum_name<CustomEnum>(CustomEnu
   }
 }
 
+static_assert(!nameof::detail::cmp_less(false, false));
+static_assert(nameof::detail::cmp_less(false, true));
+static_assert(!nameof::detail::cmp_less(true, false));
+static_assert(nameof::detail::cmp_less(0u, true));
+static_assert(!nameof::detail::cmp_less(1u, true));
+static_assert(nameof::detail::cmp_less(-1, true));
+static_assert(!nameof::detail::cmp_less(true, -1));
+static_assert(nameof::detail::cmp_less(-1, 0u));
+static_assert(!nameof::detail::cmp_less(0u, -1));
+static_assert(nameof::detail::cmp_less(-1, static_cast<char>(0)));
+static_assert(!nameof::detail::cmp_less(static_cast<char>(0), -1));
+constexpr ::nameof::cstring<3> cstring_abc{::nameof::string_view{"abc"}};
+constexpr ::nameof::cstring<3> cstring_abd{::nameof::string_view{"abd"}};
+static_assert(std::is_nothrow_default_constructible_v<::nameof::cstring<0>>);
+static_assert(std::is_nothrow_copy_constructible_v<::nameof::cstring<3>>);
+static_assert(std::is_nothrow_move_constructible_v<::nameof::cstring<3>>);
+static_assert(std::is_nothrow_copy_assignable_v<::nameof::cstring<3>>);
+static_assert(std::is_nothrow_move_assignable_v<::nameof::cstring<3>>);
+static_assert(std::is_nothrow_destructible_v<::nameof::cstring<3>>);
+static_assert(noexcept(cstring_abc.compare(std::declval<::nameof::string_view>())));
+static_assert(!noexcept(cstring_abc.str()));
+static_assert(!noexcept(static_cast<::nameof::string>(cstring_abc)));
+static_assert(!(cstring_abc == cstring_abd));
+static_assert(cstring_abc != cstring_abd);
+static_assert(cstring_abc < cstring_abd);
+static_assert(cstring_abc <= cstring_abd);
+static_assert(!(cstring_abc > cstring_abd));
+static_assert(!(cstring_abc >= cstring_abd));
+static_assert(nameof::detail::pretty_name("(").empty());
+static_assert(nameof::detail::pretty_name("<").empty());
+static_assert(nameof::nameof_type<int>() == nameof::nameof_type<const int&>());
+static_assert(nameof::nameof_type<int>() != nameof::nameof_type<long>());
+static_assert(nameof::nameof_type<int>() < nameof::nameof_type<long>());
+static_assert(nameof::nameof_type<int>() <= nameof::nameof_type<const int&>());
+static_assert(nameof::nameof_type<long>() > nameof::nameof_type<int>());
+static_assert(nameof::nameof_type<long>() >= nameof::nameof_type<long>());
+
 #if defined(NAMEOF_ENUM_SUPPORTED)
 static_assert(nameof::detail::is_valid<Color, -12>(), "nameof::detail::is_valid requires valid enum values.");
 static_assert(!nameof::detail::is_valid<Color, 0>(), "nameof::detail::is_valid requires invalid enum values.");
@@ -203,6 +267,27 @@ constexpr nameof::string_view nameof::customize::pointer_name<&custom_pointer_va
   return "custom_pointer";
 }
 
+#if defined(NAMEOF_ENUM_SUPPORTED) && NAMEOF_ENUM_SUPPORTED
+static_assert(noexcept(nameof::nameof_enum(Color::RED)));
+static_assert(noexcept(nameof::nameof_enum<Color::RED>()));
+static_assert(!noexcept(nameof::nameof_enum_or(Color::RED, std::declval<nameof::string_view>())));
+static_assert(!noexcept(nameof::nameof_enum_flag(AnimalFlags::HasClaws)));
+#endif
+
+#if defined(NAMEOF_TYPE_SUPPORTED) && NAMEOF_TYPE_SUPPORTED
+static_assert(noexcept(nameof::nameof_type<SomeStruct>()));
+static_assert(noexcept(nameof::nameof_full_type<const SomeStruct&>()));
+static_assert(noexcept(nameof::nameof_short_type<SomeStruct>()));
+#endif
+
+#if defined(NAMEOF_MEMBER_SUPPORTED) && NAMEOF_MEMBER_SUPPORTED
+static_assert(noexcept(nameof::nameof_member<&NameOfTest::some_member>()));
+#endif
+
+#if defined(NAMEOF_POINTER_SUPPORTED) && NAMEOF_POINTER_SUPPORTED
+static_assert(noexcept(nameof::nameof_pointer<&custom_pointer_value>()));
+#endif
+
 struct TestRtti {
   struct Base { virtual ~Base() = default; };
   struct Derived : Base {};
@@ -217,6 +302,20 @@ SomeClass<int> class_var;
 const SomeClass<int> volatile * ptr_c = nullptr;
 
 const Color color = Color::RED;
+
+template <typename T, typename = void>
+struct has_nameof_short_type : std::false_type {};
+
+template <typename T>
+struct has_nameof_short_type<T, std::void_t<decltype(nameof::nameof_short_type<T>())>> : std::true_type {};
+
+static_assert(has_nameof_short_type<SomeStruct>::value);
+static_assert(has_nameof_short_type<const SomeStruct&>::value);
+static_assert(!has_nameof_short_type<SomeStruct*>::value);
+static_assert(!has_nameof_short_type<SomeStruct* const>::value);
+static_assert(!has_nameof_short_type<SomeStruct*&>::value);
+static_assert(!has_nameof_short_type<SomeStruct[2]>::value);
+static_assert(!has_nameof_short_type<SomeStruct(&)[2]>::value);
 
 template <typename Name>
 void require_cstring_contract(const Name& name, ::nameof::string_view expected) {
@@ -628,6 +727,7 @@ TEST_CASE("nameof_enum") {
     REQUIRE(blue_name == "BLUE");
     require_string_view_contract(blue_name, "BLUE");
     REQUIRE(nameof::nameof_enum(cm[1]) == "GREEN");
+    REQUIRE(nameof::nameof_enum<const Color&>(cr) == "RED");
     NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<Color>(0)).empty());
 
     constexpr Numbers no = Numbers::one;
@@ -653,6 +753,10 @@ TEST_CASE("nameof_enum") {
     REQUIRE(nt_name == "three");
     NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(number::four).empty());
     NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<number>(0)).empty());
+
+    REQUIRE(nameof::nameof_enum(BoolEnum::Off) == "Off");
+    REQUIRE(nameof::nameof_enum(BoolEnum::On) == "On");
+    REQUIRE(nameof::nameof_enum(BoolRange::On) == "On");
   }
 
   SUBCASE("static storage") {
@@ -711,6 +815,7 @@ TEST_CASE("nameof_enum_flag") {
   require_string_contract(af_name, "HasClaws");
   REQUIRE(empty_af_name.empty());
   require_string_contract(empty_af_name, "");
+  REQUIRE(nameof::nameof_enum_flag<const AnimalFlags&>(af) == "HasClaws");
   REQUIRE(nameof::nameof_enum_flag(AnimalFlags::EatsFish) == "EatsFish");
   REQUIRE(nameof::nameof_enum_flag(afm[1]) == "CanFly");
   NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(0)).empty());
@@ -733,6 +838,9 @@ TEST_CASE("nameof_enum_flag") {
   REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 1)) == "A|D");
   NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(2)).empty());
   NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
+
+  REQUIRE(nameof::nameof_enum_flag(BoolFlag::On) == "On");
+  REQUIRE(nameof::nameof_enum_flag(static_cast<BoolFlag>(false)).empty());
 }
 
 TEST_CASE("NAMEOF_ENUM") {
@@ -769,6 +877,10 @@ TEST_CASE("NAMEOF_ENUM") {
   REQUIRE(nt_name == "three");
   NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(number::four).empty());
   NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(static_cast<number>(0)).empty());
+
+  REQUIRE(NAMEOF_ENUM(BoolEnum::Off) == "Off");
+  REQUIRE(NAMEOF_ENUM(BoolEnum::On) == "On");
+  REQUIRE(NAMEOF_ENUM(BoolRange::On) == "On");
 }
 
 TEST_CASE("NAMEOF_ENUM_CONST") {
@@ -837,6 +949,9 @@ TEST_CASE("NAMEOF_ENUM_FLAG") {
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 1)) == "A|D");
   NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(2)).empty());
   NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
+
+  REQUIRE(NAMEOF_ENUM_FLAG(BoolFlag::On) == "On");
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BoolFlag>(false)).empty());
 }
 
 TEST_CASE("nameof_enum_or") {
@@ -1476,6 +1591,7 @@ struct StructWithNonConstexprDestructor {
 TEST_CASE("NAMEOF_MEMBER") {
   REQUIRE(NAMEOF_MEMBER(&SomeStruct::somefield) == "somefield");
   REQUIRE(NAMEOF_MEMBER(&SomeStruct::SomeMethod1) == "SomeMethod1");
+  REQUIRE(NAMEOF_MEMBER(&QualifiedMembers::const_member) == "const_member");
   REQUIRE(NAMEOF_MEMBER(&Long::LL::field) == "field");
   constexpr auto member_ptr = &SomeStruct::somefield;
   REQUIRE(NAMEOF_MEMBER(member_ptr) == "somefield");
@@ -1490,6 +1606,17 @@ TEST_CASE("NAMEOF_MEMBER") {
 TEST_CASE("nameof_member") {
   REQUIRE(nameof::nameof_member<&SomeStruct::somefield>() == "somefield");
   REQUIRE(nameof::nameof_member<&SomeStruct::SomeMethod1>() == "SomeMethod1");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::const_member>() == "const_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::volatile_member>() == "volatile_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::lvalue_member>() == "lvalue_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::rvalue_member>() == "rvalue_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::noexcept_member>() == "noexcept_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::combined_member>() == "combined_member");
+  REQUIRE(nameof::nameof_member<&QualifiedMembers::template_member<int>>() == "template_member");
+#if defined(_MSC_VER) && !defined(__clang__)
+  REQUIRE(nameof::nameof_member<&OperatorMembers::operator+>().empty());
+  REQUIRE(nameof::nameof_member<&OperatorMembers::operator int>().empty());
+#endif
   REQUIRE(nameof::nameof_member<&Long::LL::field>() == "field");
   constexpr auto member_ptr = &SomeStruct::somefield;
   REQUIRE(nameof::nameof_member<member_ptr>() == "somefield");

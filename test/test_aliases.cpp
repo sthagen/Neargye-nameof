@@ -1,24 +1,6 @@
 // Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2019 - 2026 Daniil Goncharov <neargye@gmail.com>.
-//
-// Permission is hereby  granted, free of charge, to any  person obtaining a copy
-// of this software and associated  documentation files (the "Software"), to deal
-// in the Software  without restriction, including without  limitation the rights
-// to  use, copy,  modify, merge,  publish, distribute,  sublicense, and/or  sell
-// copies  of  the Software,  and  to  permit persons  to  whom  the Software  is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE  IS PROVIDED "AS  IS", WITHOUT WARRANTY  OF ANY KIND,  EXPRESS OR
-// IMPLIED,  INCLUDING BUT  NOT  LIMITED TO  THE  WARRANTIES OF  MERCHANTABILITY,
-// FITNESS FOR  A PARTICULAR PURPOSE AND  NONINFRINGEMENT. IN NO EVENT  SHALL THE
-// AUTHORS  OR COPYRIGHT  HOLDERS  BE  LIABLE FOR  ANY  CLAIM,  DAMAGES OR  OTHER
-// LIABILITY, WHETHER IN AN ACTION OF  CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE  OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
 
 #include <string>
 #include <string_view>
@@ -46,23 +28,23 @@ struct MyStringView {
   using value_type = char; // required
   static constexpr auto npos = std::string_view::npos; // required
 
-  constexpr MyStringView() : str{} {} // required
-  constexpr MyStringView(const char* s) : str{s} {} // required
-  constexpr MyStringView(const char* s, std::size_t size) : str{s, size} {} // required
-  constexpr bool empty() const { return str.empty(); } // required
-  constexpr std::size_t size() const { return str.size(); } // required
-  constexpr const char* data() const { return str.data(); } // required
-  constexpr const char& operator[](std::size_t i) const { return str[i]; } // required
-  constexpr void remove_prefix(std::size_t n) { str.remove_prefix(n); } // required
-  constexpr void remove_suffix(std::size_t n) { str.remove_suffix(n); } // required
-  constexpr int compare(MyStringView s) const { return str.compare(s.str); } // required
+  constexpr MyStringView() noexcept : str{} {} // required
+  constexpr MyStringView(const char* s) noexcept : str{s} {} // required
+  constexpr MyStringView(const char* s, std::size_t size) noexcept : str{s, size} {} // required
+  constexpr bool empty() const noexcept { return str.empty(); } // required
+  constexpr std::size_t size() const noexcept { return str.size(); } // required
+  constexpr const char* data() const noexcept { return str.data(); } // required
+  constexpr const char& operator[](std::size_t i) const noexcept { return str[i]; } // required
+  constexpr void remove_prefix(std::size_t n) noexcept { str.remove_prefix(n); } // required
+  constexpr void remove_suffix(std::size_t n) noexcept { str.remove_suffix(n); } // required
+  constexpr int compare(MyStringView s) const noexcept { return str.compare(s.str); } // required
 
-  constexpr int compare(const char* s) const { return str.compare(s); }
+  constexpr int compare(const char* s) const noexcept { return str.compare(s); }
 
  private:
   std::string_view str;
 
-  constexpr MyStringView(std::string_view s) : str{s} {}
+  constexpr MyStringView(std::string_view s) noexcept : str{s} {}
 };
 
 #define NAMEOF_USING_ALIAS_STRING using string = MyString;
@@ -71,6 +53,9 @@ struct MyStringView {
 #include <nameof.hpp>
 
 enum class Color { RED = 1, GREEN = 2, BLUE = 4 };
+
+static_assert(noexcept(nameof::nameof_enum(Color::RED)));
+static_assert(!noexcept(nameof::nameof_enum_flag(Color::RED)));
 
 struct AliasStruct {
   int member = 0;
@@ -91,6 +76,9 @@ TEST_CASE("string") {
   auto cn = nameof::nameof_enum_flag(Color{0});
   REQUIRE(cn.empty());
   REQUIRE(cn.size() == 0);
+
+  auto qualified_name = nameof::detail::full_type_name<const volatile int&&>(nameof::string{"int"});
+  REQUIRE(qualified_name.compare("volatile const int&&") == 0);
 }
 
 TEST_CASE("string_view") {
@@ -135,7 +123,13 @@ TEST_CASE("static cstring api") {
 
 #if defined(NAMEOF_TYPE_SUPPORTED)
   constexpr auto type_name = NAMEOF_TYPE(Color);
-#  if defined(_MSC_VER)
+  static_assert(NAMEOF_TYPE(int) == NAMEOF_TYPE(const int&));
+  static_assert(NAMEOF_TYPE(int) != NAMEOF_TYPE(long));
+  static_assert(NAMEOF_TYPE(int) < NAMEOF_TYPE(long));
+  static_assert(NAMEOF_TYPE(int) <= NAMEOF_TYPE(const int&));
+  static_assert(NAMEOF_TYPE(long) > NAMEOF_TYPE(int));
+  static_assert(NAMEOF_TYPE(long) >= NAMEOF_TYPE(long));
+#  if defined(_MSC_VER) && !defined(__clang__)
   REQUIRE(type_name.compare("enum Color") == 0);
 #  else
   REQUIRE(type_name.compare("Color") == 0);
