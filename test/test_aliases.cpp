@@ -4,9 +4,10 @@
 
 #include <string>
 #include <string_view>
+#include <sstream>
+#include <iomanip>
 #include <type_traits>
 
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
 struct MyString {
@@ -85,6 +86,27 @@ TEST_CASE("string") {
 
   auto qualified_name = nameof::detail::full_type_name<const volatile int&&>(nameof::string{"int"});
   REQUIRE(qualified_name.compare("volatile const int&&") == 0);
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
+  void (* const callback)() = nullptr;
+  const auto pointer_name = NAMEOF_FULL_TYPE_RTTI(callback);
+  REQUIRE(pointer_name.compare(NAMEOF_FULL_TYPE_EXPR(callback).c_str()) == 0);
+#endif
+}
+
+TEST_CASE("cstring stream formatting with aliases") {
+  std::ostringstream os;
+  os << std::setfill('.') << std::setw(6) << NAMEOF_TYPE(int);
+  REQUIRE(os.str() == "...int");
+  REQUIRE(os.width() == 0);
+  os << '|';
+  REQUIRE(os.str() == "...int|");
+
+  std::wostringstream wos;
+  wos << std::left << std::setfill(L'.') << std::setw(6) << NAMEOF_TYPE(int);
+  REQUIRE(wos.str() == L"int...");
+  REQUIRE(wos.width() == 0);
+  wos << L'|';
+  REQUIRE(wos.str() == L"int...|");
 }
 
 TEST_CASE("string_view") {
@@ -114,7 +136,32 @@ TEST_CASE("string enum_or") {
   REQUIRE(empty_fallback.empty());
 }
 
+TEST_CASE("short type names") {
+#if defined(NAMEOF_TYPE_SUPPORTED)
+  constexpr nameof::string_view arithmetic_name = NAMEOF_SHORT_TYPE(const volatile unsigned int&);
+  constexpr nameof::string_view null_name = NAMEOF_SHORT_TYPE(std::nullptr_t);
+  static_assert(arithmetic_name.compare("unsigned int") == 0);
+  static_assert(null_name.compare("nullptr_t") == 0);
+#endif
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
+  const unsigned int value = 0;
+  REQUIRE(NAMEOF_SHORT_TYPE_RTTI(value).compare("unsigned int") == 0);
+  REQUIRE(NAMEOF_SHORT_TYPE_RTTI(nullptr).compare("nullptr_t") == 0);
+#endif
+}
+
 TEST_CASE("static cstring api") {
+  constexpr nameof::cstring<1> prefix{"a"};
+  constexpr nameof::cstring<3> embedded_null{nameof::string_view{"a\0b", 3}};
+  static_assert(prefix < embedded_null);
+  static_assert(embedded_null > prefix);
+  static_assert(prefix != embedded_null);
+  static_assert(embedded_null != nameof::cstring<3>{nameof::string_view{"a\0c", 3}});
+
+  std::ostringstream stream;
+  stream << nameof::cstring<3>{"abc"};
+  REQUIRE(stream.str() == "abc");
+
 #if defined(NAMEOF_ENUM_SUPPORTED)
   constexpr auto enum_name = NAMEOF_ENUM_CONST(Color::RED);
   REQUIRE(enum_name.compare("RED") == 0);
@@ -150,5 +197,21 @@ TEST_CASE("static cstring api") {
 #if defined(NAMEOF_POINTER_SUPPORTED)
   constexpr auto pointer_name = NAMEOF_POINTER(&AliasStruct::static_member);
   REQUIRE(pointer_name.compare("static_member") == 0);
+#endif
+}
+
+TEST_CASE("static bool enum names with aliases") {
+#if defined(NAMEOF_ENUM_SUPPORTED)
+  enum class EmptyBool : bool {};
+  enum class FalseBool : bool { Off = false };
+  enum class TrueBool : bool { On = true };
+  static_assert(nameof::nameof_enum<static_cast<EmptyBool>(false)>().empty());
+  static_assert(nameof::nameof_enum<static_cast<EmptyBool>(true)>().empty());
+  static_assert(nameof::nameof_enum<static_cast<FalseBool>(true)>().empty());
+  static_assert(nameof::nameof_enum<static_cast<TrueBool>(false)>().empty());
+  static_assert(NAMEOF_ENUM_CONST(static_cast<FalseBool>(true)).empty());
+  static_assert(NAMEOF_ENUM_CONST(static_cast<TrueBool>(false)).empty());
+  static_assert(nameof::nameof_enum<FalseBool::Off>().compare("Off") == 0);
+  static_assert(nameof::nameof_enum<TrueBool::On>().compare("On") == 0);
 #endif
 }

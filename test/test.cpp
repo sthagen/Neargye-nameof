@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2018 - 2026 Daniil Goncharov <neargye@gmail.com>.
 
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
 #include <string>
 #include <string_view>
 #include <sstream>
+#include <iomanip>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -229,6 +229,11 @@ static_assert(!(cstring_abc > cstring_abd));
 static_assert(!(cstring_abc >= cstring_abd));
 static_assert(nameof::detail::pretty_name("(").empty());
 static_assert(nameof::detail::pretty_name("<").empty());
+static_assert(NAMEOF(SomeMethod3 ()) == "SomeMethod3");
+static_assert(NAMEOF(SomeMethod4<int, float> (1)) == "SomeMethod4");
+static_assert(NAMEOF_FULL(SomeMethod4<int, float> (1)) == "SomeMethod4<int, float>");
+static_assert(NAMEOF(SomeMethod4 <int, float> (1)) == "SomeMethod4");
+static_assert(NAMEOF_FULL(SomeMethod4 <int, float> (1)) == "SomeMethod4 <int, float>");
 static_assert(nameof::nameof_type<int>() == nameof::nameof_type<const int&>());
 static_assert(nameof::nameof_type<int>() != nameof::nameof_type<long>());
 static_assert(nameof::nameof_type<int>() < nameof::nameof_type<long>());
@@ -260,6 +265,18 @@ static_assert(NAMEOF_ENUM_CONST(NestedHiddenEnum::A) == "A", "NAMEOF_ENUM_CONST 
 template <>
 constexpr nameof::string_view nameof::customize::type_name<CustomNameTarget>() noexcept {
   return "CustomType";
+}
+
+template <>
+constexpr nameof::string_view nameof::customize::type_name<char16_t>() noexcept {
+  return "text::CodeUnit";
+}
+
+using RttiCustomizedPointer = int (* const)(double);
+
+template <>
+constexpr nameof::string_view nameof::customize::type_name<RttiCustomizedPointer>() noexcept {
+  return "CustomCallback";
 }
 
 template <>
@@ -402,6 +419,56 @@ TEST_CASE("support constants") {
 #endif
 }
 
+namespace unicode_names {
+
+enum class UnicodeIdentifiers { \u65E5\u672C\u8A9E = 1, ascii_\u65E5\u672C = 2 };
+enum class \u5217\u6319 { \u5024 = 1 };
+struct \u65E5\u672C {
+  int \u5B57;
+  void \u95A2\u6570() const;
+};
+int \u5909\u6570 = 0;
+void \u95A2\u6570() {}
+
+} // namespace unicode_names
+
+TEST_CASE("Unicode identifiers") {
+  using namespace unicode_names;
+  static_assert(NAMEOF(\u5909\u6570) == "\u5909\u6570");
+  static_assert(NAMEOF_FULL(\u5909\u6570) == "\u5909\u6570");
+  static_assert(NAMEOF(\u95A2\u6570()) == "\u95A2\u6570");
+  static_assert(NAMEOF(&\u65E5\u672C::\u5B57) == "\u5B57");
+
+#if defined(NAMEOF_ENUM_SUPPORTED)
+  static_assert(nameof::nameof_enum(UnicodeIdentifiers::\u65E5\u672C\u8A9E) == "\u65E5\u672C\u8A9E");
+  static_assert(nameof::nameof_enum(UnicodeIdentifiers::ascii_\u65E5\u672C) == "ascii_\u65E5\u672C");
+  static_assert(nameof::nameof_enum<UnicodeIdentifiers::\u65E5\u672C\u8A9E>() == "\u65E5\u672C\u8A9E");
+  static_assert(nameof::nameof_enum(\u5217\u6319::\u5024) == "\u5024");
+  static_assert(nameof::nameof_enum(static_cast<\u5217\u6319>(0)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(UnicodeIdentifiers::\u65E5\u672C\u8A9E) == "\u65E5\u672C\u8A9E");
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<UnicodeIdentifiers>(3)) == "\u65E5\u672C\u8A9E|ascii_\u65E5\u672C");
+#endif
+
+#if defined(NAMEOF_TYPE_SUPPORTED)
+  static_assert(NAMEOF_SHORT_TYPE(\u65E5\u672C) == "\u65E5\u672C");
+#endif
+
+#if defined(NAMEOF_MEMBER_SUPPORTED)
+  static_assert(NAMEOF_MEMBER(&\u65E5\u672C::\u5B57) == "\u5B57");
+  static_assert(NAMEOF_MEMBER(&\u65E5\u672C::\u95A2\u6570) == "\u95A2\u6570");
+#endif
+
+#if defined(NAMEOF_POINTER_SUPPORTED)
+  static_assert(NAMEOF_POINTER(&\u5909\u6570) == "\u5909\u6570");
+  static_assert(NAMEOF_POINTER(&\u95A2\u6570) == "\u95A2\u6570");
+#endif
+
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
+  \u65E5\u672C object{};
+  REQUIRE(NAMEOF_SHORT_TYPE_RTTI(object) == "\u65E5\u672C");
+#endif
+}
+
 TEST_CASE("NAMEOF") {
   SUBCASE("variable") {
     constexpr auto name = NAMEOF(othervar);
@@ -523,6 +590,50 @@ TEST_CASE("CSTRING") {
     }
 }
 
+TEST_CASE_TEMPLATE("CSTRING stream formatting", Char, char, wchar_t) {
+  const auto check = [](const auto& name, const std::basic_string<Char>& text) {
+    for (const auto alignment : {std::ios_base::left, std::ios_base::right, std::ios_base::internal}) {
+      for (const auto width : {0, 2, 3, 6}) {
+        std::basic_ostringstream<Char> actual;
+        std::basic_ostringstream<Char> expected;
+        actual.setf(alignment, std::ios_base::adjustfield);
+        expected.setf(alignment, std::ios_base::adjustfield);
+        actual << std::setfill(static_cast<Char>('.')) << std::setw(width) << name;
+        expected << std::setfill(static_cast<Char>('.')) << std::setw(width) << text;
+        REQUIRE(actual.str() == expected.str());
+        REQUIRE(actual.width() == 0);
+        actual << static_cast<Char>('|');
+        expected << static_cast<Char>('|');
+        REQUIRE(actual.str() == expected.str());
+      }
+    }
+  };
+
+  check(::nameof::cstring<3>{"abc"}, {static_cast<Char>('a'), static_cast<Char>('b'), static_cast<Char>('c')});
+  check(::nameof::cstring<0>{}, {});
+  check(::nameof::cstring<3>{::nameof::string_view{"a\0b", 3}}, {static_cast<Char>('a'), Char{}, static_cast<Char>('b')});
+}
+
+TEST_CASE("NAMEOF_TYPE stream formatting") {
+  std::ostringstream os;
+  os << std::setfill('.') << std::setw(6) << NAMEOF_TYPE(int);
+  REQUIRE(os.str() == "...int");
+  REQUIRE(os.width() == 0);
+  os << '|';
+  REQUIRE(os.str() == "...int|");
+}
+
+TEST_CASE_TEMPLATE("CSTRING stream formatting with custom traits", Char, char, wchar_t) {
+  struct CustomTraits : std::char_traits<Char> {};
+  std::basic_ostringstream<Char, CustomTraits> os;
+  os << std::setfill(static_cast<Char>('.')) << std::setw(6) << ::nameof::cstring<3>{"abc"};
+  REQUIRE(os.width() == 0);
+  os << static_cast<Char>('|');
+  const auto result = os.str();
+  REQUIRE(std::basic_string<Char>(result.data(), result.size()) ==
+          std::basic_string<Char>{'.', '.', '.', 'a', 'b', 'c', '|'});
+}
+
 TEST_CASE("CSTRING_0") {
     constexpr auto empty = ::nameof::string_view("");
     constexpr auto cstring_0 = ::nameof::cstring<empty.size()>(empty);
@@ -586,6 +697,17 @@ TEST_CASE("CSTRING_0") {
         os << cstring_0;
         REQUIRE(os.str().empty());
     }
+}
+
+TEST_CASE("CSTRING stream output") {
+  constexpr ::nameof::cstring<3> embedded_null{::nameof::string_view{"a\0b", 3}};
+  std::ostringstream embedded;
+  embedded << embedded_null;
+  REQUIRE(embedded.str() == std::string{"a\0b", 3});
+
+  std::wostringstream wide;
+  wide << ::nameof::cstring<0>{} << ::nameof::cstring<3>{"abc"} << embedded_null;
+  REQUIRE(wide.str() == std::wstring{L"abca\0b", 6});
 }
 
 TEST_CASE("CSTRING_FORMAT") {
@@ -773,6 +895,20 @@ TEST_CASE("nameof_enum") {
   }
 
   SUBCASE("static storage") {
+    enum class EmptyBool : bool {};
+    enum class FalseBool : bool { Off = false };
+    enum class TrueBool : bool { On = true };
+    static_assert(nameof::nameof_enum<static_cast<EmptyBool>(false)>().empty());
+    static_assert(nameof::nameof_enum<static_cast<EmptyBool>(true)>().empty());
+    static_assert(nameof::nameof_enum<static_cast<FalseBool>(true)>().empty());
+    static_assert(nameof::nameof_enum<static_cast<TrueBool>(false)>().empty());
+    static_assert(NAMEOF_ENUM_CONST(static_cast<FalseBool>(true)).empty());
+    static_assert(NAMEOF_ENUM_CONST(static_cast<TrueBool>(false)).empty());
+    static_assert(nameof::nameof_enum<FalseBool::Off>() == "Off");
+    static_assert(nameof::nameof_enum<TrueBool::On>() == "On");
+    static_assert(nameof::nameof_enum<BoolEnum::Off>() == "Off");
+    static_assert(nameof::nameof_enum<BoolEnum::On>() == "On");
+
     constexpr Color cr = Color::RED;
     constexpr auto cr_name = nameof::nameof_enum<cr>();
     constexpr Color cm[3] = {Color::RED, Color::GREEN, Color::BLUE};
@@ -976,6 +1112,8 @@ TEST_CASE("NAMEOF_ENUM_FLAG") {
 }
 
 TEST_CASE("nameof_enum_or") {
+  REQUIRE(nameof::nameof_enum_or(Color{0}, ::nameof::string_view{"a\0b", 3}) == std::string{"a\0b", 3});
+
   OutOfRange low = OutOfRange::too_low;
   OutOfRange high = OutOfRange::too_high;
   auto low_name = nameof::nameof_enum_or(low, "-121");
@@ -1497,6 +1635,14 @@ TEST_CASE("NAMEOF_FULL_TYPE_EXPR") {
 }
 
 TEST_CASE("NAMEOF_SHORT_TYPE") {
+  static_assert(NAMEOF_SHORT_TYPE(unsigned int) == "unsigned int");
+  static_assert(NAMEOF_SHORT_TYPE(unsigned char) == "unsigned char");
+  static_assert(NAMEOF_SHORT_TYPE(signed char) == "signed char");
+  static_assert(NAMEOF_SHORT_TYPE(long double) == "long double");
+  static_assert(NAMEOF_SHORT_TYPE(void) == "void");
+  static_assert(NAMEOF_TYPE(char16_t) == "text::CodeUnit");
+  static_assert(NAMEOF_SHORT_TYPE(const char16_t&) == "CodeUnit");
+
   constexpr auto type_name = NAMEOF_SHORT_TYPE(decltype(struct_var));
   REQUIRE(type_name == "SomeStruct");
   REQUIRE(NAMEOF_SHORT_TYPE(decltype(ref_s)) == "SomeStruct");
@@ -1517,6 +1663,38 @@ TEST_CASE("NAMEOF_SHORT_TYPE") {
   auto short_type_view = std::string_view{};
   short_type_view = NAMEOF_SHORT_TYPE(SomeStruct);
   require_string_view_uses_cstring_storage(short_type_view, nameof::detail::short_type_name_v<SomeStructName>, "SomeStruct");
+}
+
+TEST_CASE_TEMPLATE("short arithmetic type names", T, bool, char, signed char, unsigned char, short,
+                   unsigned short, int, unsigned int, long, unsigned long, long long,
+                   unsigned long long, float, double, long double) {
+  constexpr ::nameof::string_view name = NAMEOF_SHORT_TYPE(T);
+  static_assert(name == NAMEOF_TYPE(T));
+  static_assert(name.data() == NAMEOF_SHORT_TYPE(T).data());
+  static_assert(NAMEOF_SHORT_TYPE(const T) == name);
+  static_assert(NAMEOF_SHORT_TYPE(volatile T) == name);
+  static_assert(NAMEOF_SHORT_TYPE(T&) == name);
+  static_assert(NAMEOF_SHORT_TYPE(T&&) == name);
+  static_assert(NAMEOF_SHORT_TYPE(const volatile T&) == NAMEOF_TYPE(T));
+  static_assert(NAMEOF_SHORT_TYPE(const volatile T&&) == name);
+  T value{};
+  require_static_cstring_api_contract(NAMEOF_SHORT_TYPE_EXPR(value), NAMEOF_TYPE(T));
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
+  const volatile T& ref = value;
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(ref), NAMEOF_TYPE_RTTI(ref));
+#endif
+}
+
+TEST_CASE("short null pointer type names") {
+  static_assert(NAMEOF_SHORT_TYPE(std::nullptr_t) == "nullptr_t");
+  static_assert(NAMEOF_SHORT_TYPE(const volatile std::nullptr_t&) == "nullptr_t");
+  std::nullptr_t value = nullptr;
+  require_static_cstring_api_contract(NAMEOF_SHORT_TYPE_EXPR(value), "nullptr_t");
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
+  const volatile std::nullptr_t& ref = value;
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(nullptr), "nullptr_t");
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(ref), "nullptr_t");
+#endif
 }
 
 TEST_CASE("NAMEOF_SHORT_TYPE_EXPR") {
@@ -1593,6 +1771,90 @@ TEST_CASE("NAMEOF_FULL_TYPE_RTTI") {
 #endif
 }
 
+TEST_CASE("NAMEOF_FULL_TYPE_RTTI pointer qualifiers") {
+  int* const constant_pointer = nullptr;
+  const int* pointer_to_const = nullptr;
+  int* volatile volatile_pointer = nullptr;
+  const int* const volatile qualified_pointer = nullptr;
+  int* const& pointer_reference = constant_pointer;
+  int SomeStruct::* const member_pointer = &SomeStruct::somefield;
+#if defined(_MSC_VER) && !defined(__clang__)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(constant_pointer), "int * const");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(pointer_to_const), "int const *");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(volatile_pointer), "int * volatile");
+#elif defined(__clang__)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(constant_pointer), "int *const");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(pointer_to_const), "const int *");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(volatile_pointer), "int *volatile");
+#else
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(constant_pointer), "int* const");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(pointer_to_const), "const int*");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(volatile_pointer), "int* volatile");
+#endif
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(qualified_pointer), NAMEOF_FULL_TYPE_EXPR(qualified_pointer));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(pointer_reference), NAMEOF_FULL_TYPE_EXPR(pointer_reference));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(member_pointer), NAMEOF_FULL_TYPE_EXPR(member_pointer));
+}
+
+TEST_CASE("NAMEOF_FULL_TYPE_RTTI function pointers") {
+  void (* const callback)() = nullptr;
+  void (SomeStruct::* const method)() const = nullptr;
+  RttiCustomizedPointer customized = nullptr;
+  static_assert(NAMEOF_FULL_TYPE_EXPR(customized) == "CustomCallback");
+
+#if defined(_MSC_VER) && !defined(__clang__)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(callback), "void (__cdecl*const)(void)");
+#  if defined(_M_IX86)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(method), "void (__thiscall SomeStruct::*const)(void)const");
+#  else
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(method), "void (__cdecl SomeStruct::*const)(void)const");
+#  endif
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(customized), "int (__cdecl*const)(double)");
+#elif defined(__clang__)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(callback), "void (*const)()");
+#  if defined(_MSC_VER) && defined(_M_IX86)
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(method), "void (SomeStruct::*const)() __attribute__((thiscall)) const");
+#  else
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(method), "void (SomeStruct::*const)() const");
+#  endif
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(customized), "int (*const)(double)");
+#else
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(callback), "void (* const)()");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(method), "void (SomeStruct::* const)() const");
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(customized), "int (* const)(double)");
+#endif
+
+  const auto& callback_ref = callback;
+  auto&& callback_rref = std::move(callback);
+  void (* const* const nested)() = &callback;
+  int (* const array_pointer)[3] = nullptr;
+  void (SomeStruct::* const qualified_method)() const & noexcept = nullptr;
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(callback_ref), NAMEOF_FULL_TYPE_EXPR(callback_ref));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(callback_rref), NAMEOF_FULL_TYPE_EXPR(callback_rref));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(nested), NAMEOF_FULL_TYPE_EXPR(nested));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(array_pointer), NAMEOF_FULL_TYPE_EXPR(array_pointer));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(qualified_method), NAMEOF_FULL_TYPE_EXPR(qualified_method));
+}
+
+TEST_CASE("NAMEOF_FULL_TYPE_RTTI arrays and functions") {
+  int array[2]{};
+  int* const pointers[2]{};
+  const volatile int qualified_array[2][3]{};
+  const int (&array_ref)[2] = array;
+  auto&& array_rref = std::move(array);
+  auto& function_ref = SomeMethod3;
+  void (&&function_rref)() = SomeMethod3;
+
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(array), NAMEOF_FULL_TYPE_EXPR(array));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(pointers), NAMEOF_FULL_TYPE_EXPR(pointers));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(qualified_array), NAMEOF_FULL_TYPE_EXPR(qualified_array));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(array_ref), NAMEOF_FULL_TYPE_EXPR(array_ref));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(array_rref), NAMEOF_FULL_TYPE_EXPR(array_rref));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(SomeMethod3), NAMEOF_FULL_TYPE_EXPR(SomeMethod3));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(function_ref), NAMEOF_FULL_TYPE_EXPR(function_ref));
+  require_string_contract(NAMEOF_FULL_TYPE_RTTI(function_rref), NAMEOF_FULL_TYPE_EXPR(function_rref));
+}
+
 TEST_CASE("NAMEOF_SHORT_TYPE_RTTI") {
   TestRtti::Derived object;
   TestRtti::Base* ptr = &object;
@@ -1604,6 +1866,15 @@ TEST_CASE("NAMEOF_SHORT_TYPE_RTTI") {
   require_string_contract(NAMEOF_SHORT_TYPE_RTTI(const_ref), "Derived");
   require_string_contract(NAMEOF_SHORT_TYPE_RTTI(volatile_ref), "Derived");
   require_string_contract(NAMEOF_SHORT_TYPE_RTTI(cv_ref), "Derived");
+
+  unsigned int unsigned_value = 0;
+  signed char signed_character = 0;
+  unsigned char unsigned_character = 0;
+  long double extended_value = 0;
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(unsigned_value), "unsigned int");
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(signed_character), "signed char");
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(unsigned_character), "unsigned char");
+  require_string_contract(NAMEOF_SHORT_TYPE_RTTI(extended_value), "long double");
 }
 
 #if __has_include(<cxxabi.h>)
@@ -1634,7 +1905,13 @@ struct StructWithNonConstexprDestructor {
   int somefield;
 };
 
+struct StructWithOverloadedAddressMember {
+  struct Value { Value* operator&() = delete; };
+  Value field;
+};
+
 TEST_CASE("NAMEOF_MEMBER") {
+  static_assert(NAMEOF_MEMBER(&StructWithOverloadedAddressMember::field) == "field");
   REQUIRE(NAMEOF_MEMBER(&SomeStruct::somefield) == "somefield");
   REQUIRE(NAMEOF_MEMBER(&SomeStruct::SomeMethod1) == "SomeMethod1");
   REQUIRE(NAMEOF_MEMBER(&QualifiedMembers::const_member) == "const_member");
@@ -1660,6 +1937,8 @@ TEST_CASE("nameof_member") {
   REQUIRE(nameof::nameof_member<&QualifiedMembers::combined_member>() == "combined_member");
   REQUIRE(nameof::nameof_member<&QualifiedMembers::template_member<int>>() == "template_member");
 #if defined(_MSC_VER) && !defined(__clang__)
+  static_assert(nameof::nameof_member<static_cast<int SomeStruct::*>(nullptr)>().empty());
+  static_assert(nameof::nameof_member<static_cast<void (SomeStruct::*)(int)>(nullptr)>().empty());
   REQUIRE(nameof::nameof_member<&OperatorMembers::operator+>().empty());
   REQUIRE(nameof::nameof_member<&OperatorMembers::operator int>().empty());
 #endif
@@ -1683,6 +1962,40 @@ TEST_CASE("string_view_regression") {
 #if defined(NAMEOF_POINTER_SUPPORTED) && NAMEOF_POINTER_SUPPORTED
 
 void somefunction() {}
+
+auto function_returning_function_pointer() -> void(*)() { return nullptr; }
+void nothrow_function() noexcept {}
+
+namespace pointer_functions {
+template <typename T>
+struct TypeTag {};
+template <auto V>
+struct ValueTag {};
+
+auto function_returning_function_pointer() -> void(*)() { return nullptr; }
+auto function_returning_array_pointer() -> int(*)[2] { return nullptr; }
+auto function_returning_member_pointer() -> void (QualifiedMembers::*)() const { return nullptr; }
+template <typename T>
+auto template_function() -> T(*)() { return nullptr; }
+auto function_returning_function_type_tag() -> TypeTag<void()> { return {}; }
+auto function_returning_function_value_tag() -> ValueTag<&somefunction> { return {}; }
+struct TaggedMembers {
+  auto method() -> TypeTag<void()> { return {}; }
+};
+} // namespace pointer_functions
+
+TEST_CASE("nameof_pointer function signatures") {
+  static_assert(NAMEOF_POINTER(&nothrow_function) == "nothrow_function");
+  static_assert(NAMEOF_POINTER(static_cast<void(*)() noexcept>(nullptr)) == "nullptr");
+  static_assert(NAMEOF_POINTER(&function_returning_function_pointer) == "function_returning_function_pointer");
+  static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_pointer) == "function_returning_function_pointer");
+  static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_array_pointer) == "function_returning_array_pointer");
+  static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_member_pointer) == "function_returning_member_pointer");
+  static_assert(NAMEOF_POINTER(&pointer_functions::template_function<int>) == "template_function");
+  static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_type_tag) == "function_returning_function_type_tag");
+  static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_value_tag) == "function_returning_function_value_tag");
+  static_assert(NAMEOF_MEMBER(&pointer_functions::TaggedMembers::method) == "method");
+}
 
 TEST_CASE("NAMEOF_POINTER") {
   REQUIRE(NAMEOF_POINTER(&SomeStruct::somestaticfield) == "somestaticfield");
