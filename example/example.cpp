@@ -108,14 +108,10 @@ int main() {
   static_assert("structvar"sv == name);
 
   name_to_chars(name.c_str()); // 'structvar'
-  // or name_to_chars(name.data());
-  // Note: c_str() returns a null-terminated C string without allocation.
+  // Note: c_str() and data() return a null-terminated C string without allocation.
 
   name_to_string(name.str()); // 'structvar'
-  // Note: str() creates a std::string copy.
-  // or name_to_string(std::string{name});
-  // or name_to_string(static_cast<std::string>(name));
-  // Note: Casting to std::string creates a copy.
+  // Note: str(), std::string{name} and static_cast<std::string>(name) create a std::string copy.
 
   name_to_string_view(name); // 'structvar'
   // Note: Implicit conversion to std::string_view does not allocate.
@@ -139,7 +135,7 @@ int main() {
   std::cout << NAMEOF(structvar.somefield) << std::endl; // 'somefield'
   std::cout << NAMEOF((&structvar)->somefield) << std::endl; // 'somefield'
   std::cout << NAMEOF(othervar.ll.field) << std::endl; // 'field'
-  std::cout << NAMEOF(ptrvar) << std::endl; // 'ptrvar
+  std::cout << NAMEOF(ptrvar) << std::endl; // 'ptrvar'
 
   // Nameof function.
   std::cout << NAMEOF(&SomeStruct::SomeMethod1) << std::endl; // 'SomeMethod1'
@@ -153,7 +149,7 @@ int main() {
   std::cout << NAMEOF_FULL(SomeMethod4<int, float>) << std::endl; // 'SomeMethod4<int, float>'
   std::cout << NAMEOF_FULL(&SomeClass<int>::SomeMethod6<long int>) << std::endl; // 'SomeMethod6<long int>'
 
-  // Nameof type.
+  // Nameof type. Type names are compiler-specific, the comments show Clang output.
   std::cout << nameof::nameof_type<const Long::LL&>() << std::endl; // 'Long::LL'
   std::cout << NAMEOF_TYPE(const Long::LL&) << std::endl; // 'Long::LL'
   std::cout << nameof::nameof_full_type<const Long::LL&>() << std::endl; // 'const Long::LL &'
@@ -185,14 +181,14 @@ int main() {
   std::cout << NAMEOF_RAW(&SomeStruct::SomeMethod1) << std::endl; // '&SomeStruct::SomeMethod1'
 
 #if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
-  // Nameof type using RTTI.
+  // Nameof type using RTTI. The comments show GCC and Clang output.
   Derived derived;
   Base* ptr = &derived;
-  std::cout << NAMEOF_TYPE_RTTI(ptr) << std::endl; // 'Base *'
+  std::cout << NAMEOF_TYPE_RTTI(ptr) << std::endl; // 'Base*'
   std::cout << NAMEOF_TYPE_RTTI(*ptr) << std::endl; // 'Derived'
 #endif
 
-  // Some more complex example.
+  // Some more complex example (GCC and Clang output).
 
   std::cout << SomeMethod4<int>(structvar) << std::endl; // 'SomeMethod4<int, SomeStruct>(SomeStruct value)'
 
@@ -212,21 +208,21 @@ int main() {
 
   /* Remarks */
 #if 0
-  // These expressions have no names.
-  std::cout << NAMEOF(ptrvar[0]) << std::endl; // ''
-  std::cout << NAMEOF(42.0) << std::endl; // ''
-  std::cout << NAMEOF(42) << std::endl; // ''
-  std::cout << NAMEOF(42.0_deg) << std::endl; // ''
-  std::cout << NAMEOF((structvar)) << std::endl; // ''
-  std::cout << NAMEOF((SomeMethod4<int, float>)(1.0f)) << std::endl; // ''
-  std::cout << NAMEOF(42, 42, 42) << std::endl; // ''
-  std::cout << NAMEOF(42 + 42) << std::endl; // ''
-  std::cout << NAMEOF("Bad case"_string) << std::endl; // ''
-  std::cout << NAMEOF("Bad case") << std::endl; // ''
-  std::cout << NAMEOF("somevar.somefield") << std::endl; // ''
-  std::cout << NAMEOF(42.f) << std::endl; // ''
-  std::cout << NAMEOF(structvar.somefield++) << std::endl; // ''
-  std::cout << NAMEOF(std::string{"test"}) << std::endl; // ''
+  // NAMEOF rejects these forms. NAMEOF_RAW preserves the text of a valid C++ expression.
+  std::cout << NAMEOF(ptrvar[0]) << std::endl;
+  std::cout << NAMEOF(42.0) << std::endl;
+  std::cout << NAMEOF(42) << std::endl;
+  std::cout << NAMEOF(42.0_deg) << std::endl;
+  std::cout << NAMEOF((structvar)) << std::endl;
+  std::cout << NAMEOF((SomeMethod4<int, float>)(1.0f)) << std::endl;
+  std::cout << NAMEOF(42, 42, 42) << std::endl;
+  std::cout << NAMEOF(42 + 42) << std::endl;
+  std::cout << NAMEOF("Bad case"_string) << std::endl;
+  std::cout << NAMEOF("Bad case") << std::endl;
+  std::cout << NAMEOF("somevar.somefield") << std::endl;
+  std::cout << NAMEOF(42.f) << std::endl;
+  std::cout << NAMEOF(structvar.somefield++) << std::endl;
+  std::cout << NAMEOF(std::string{"test"}) << std::endl;
 #endif
 
   return 0;

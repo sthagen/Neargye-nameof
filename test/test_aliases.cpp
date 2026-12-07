@@ -10,14 +10,26 @@
 
 #include <doctest/doctest.h>
 
+#if __has_include(<fmt/format.h>)
+#  include <fmt/format.h>
+#endif
+
+// Aliases need the std::string and std::string_view interfaces. Only the members nameof uses are defined, so a new requirement shows up here.
 struct MyString {
-  MyString() : str{} {} // required
-  MyString(const char* s) : str{s} {} // required
-  MyString(const char* s, std::size_t l) : str{s, l} {} // required
-  bool empty() const { return str.empty(); } // required
-  MyString& append(std::size_t count, char c) { str.append(count, c); return *this; } // required
-  MyString& append(const char* s, std::size_t count) { str.append(s, count); return *this; } // required
-  MyString& append(const MyString& s) { str.append(s.str); return *this; } // required
+  struct ConstructionError {};
+  static inline bool throw_on_construction = false;
+
+  MyString() : str{} {}
+  MyString(const char* s) : str{s} {}
+  MyString(const char* s, std::size_t l) : str{s, l} {
+    if (throw_on_construction) {
+      throw ConstructionError{};
+    }
+  }
+  bool empty() const { return str.empty(); }
+  MyString& append(std::size_t count, char c) { str.append(count, c); return *this; }
+  MyString& append(const char* s, std::size_t count) { str.append(s, count); return *this; }
+  MyString& append(const MyString& s) { str.append(s.str); return *this; }
 
   std::size_t size() const { return str.size(); }
   int compare(const char* s) const { return str.compare(s); }
@@ -27,28 +39,23 @@ struct MyString {
 };
 
 struct MyStringView {
-  using value_type = char; // required
-  static constexpr auto npos = std::string_view::npos; // required
-
-  constexpr MyStringView() noexcept : str{} {} // required
-  constexpr MyStringView(const char* s) noexcept : str{s} {} // required
-  constexpr MyStringView(const char* s, std::size_t size) noexcept : str{s, size} {} // required
+  constexpr MyStringView() noexcept : str{} {}
+  constexpr MyStringView(const char* s) noexcept : str{s} {}
+  constexpr MyStringView(const char* s, std::size_t size) noexcept : str{s, size} {}
   constexpr MyStringView(const MyStringView&) noexcept = default;
-  constexpr MyStringView& operator=(const MyStringView&) = delete;
-  constexpr bool empty() const noexcept { return str.empty(); } // required
-  constexpr std::size_t size() const noexcept { return str.size(); } // required
-  constexpr const char* data() const noexcept { return str.data(); } // required
-  constexpr const char& operator[](std::size_t i) const noexcept { return str[i]; } // required
-  constexpr void remove_prefix(std::size_t n) noexcept { str.remove_prefix(n); } // required
-  constexpr void remove_suffix(std::size_t n) noexcept { str.remove_suffix(n); } // required
-  constexpr int compare(MyStringView s) const noexcept { return str.compare(s.str); } // required
+  constexpr MyStringView& operator=(const MyStringView&) noexcept = default;
+  // Internal sequencing must not invoke a user-defined comma operator.
+  friend bool operator,(const MyStringView&, bool) = delete;
+  constexpr bool empty() const noexcept { return str.empty(); }
+  constexpr std::size_t size() const noexcept { return str.size(); }
+  constexpr const char* data() const noexcept { return str.data(); }
+  constexpr const char& operator[](std::size_t i) const noexcept { return str[i]; }
+  constexpr int compare(MyStringView s) const noexcept { return str.compare(s.str); }
 
   constexpr int compare(const char* s) const noexcept { return str.compare(s); }
 
  private:
   std::string_view str;
-
-  constexpr MyStringView(std::string_view s) noexcept : str{s} {}
 };
 
 #define NAMEOF_USING_ALIAS_STRING using string = MyString;
@@ -56,11 +63,15 @@ struct MyStringView {
 
 #include <nameof.hpp>
 
+#if defined(FMT_VERSION)
+// The main suite includes fmt/ranges.h before nameof.hpp. Check the other order here.
+#  include <fmt/ranges.h>
+#endif
+
 enum class Color { RED = 1, GREEN = 2, BLUE = 4 };
 
 static_assert(std::is_copy_constructible_v<MyStringView>);
-static_assert(!std::is_copy_assignable_v<MyStringView>);
-static_assert(!std::is_move_assignable_v<MyStringView>);
+static_assert(std::is_nothrow_copy_assignable_v<MyStringView>);
 static_assert(noexcept(nameof::nameof_enum(Color::RED)));
 static_assert(!noexcept(nameof::nameof_enum_flag(Color::RED)));
 
@@ -70,6 +81,49 @@ struct AliasStruct {
 };
 
 int AliasStruct::static_member = 0;
+
+template <>
+constexpr nameof::string_view nameof::customize::pointer_name<static_cast<AliasStruct*>(nullptr)>() noexcept {
+  return "custom_null";
+}
+
+TEST_CASE("flag lookup with string aliases") {
+  enum class Uniform : unsigned { B0 = 1, B1 = 2, B2 = 4, B3 = 8, B4 = 16, B5 = 32 };
+  enum class Varied : unsigned { A = 1, BB = 2, CCC = 4, DDDD = 8, EEEEE = 16, FFFFFF = 32 };
+  REQUIRE(nameof::nameof_enum_flag(static_cast<Uniform>(63)).compare("B0|B1|B2|B3|B4|B5") == 0);
+  REQUIRE(nameof::nameof_enum_flag(static_cast<Varied>(63)).compare("A|BB|CCC|DDDD|EEEEE|FFFFFF") == 0);
+  REQUIRE(nameof::nameof_enum_flag(static_cast<Uniform>(64)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<Varied>(64)).empty());
+}
+
+[[maybe_unused]] static int some_alias_variable = 0;
+
+TEST_CASE("name_view and cstring search") {
+  constexpr auto name = nameof::nameof_enum<Color::GREEN>();
+  static_assert(std::is_same_v<decltype(name.substr()), MyStringView>);
+  static_assert(name.substr(1, 3).compare("REE") == 0);
+  static_assert(name.substr(4).compare("N") == 0);
+  static_assert(name.find('E') == 2);
+  static_assert(name.find("EN") == 3);
+  static_assert(name.find("RED") == std::string_view::npos);
+  static_assert(name.rfind('E') == 3);
+  static_assert(name.rfind("E") == 3);
+  static_assert(name.rfind("E", 2) == 2);
+  static_assert(name.starts_with('G'));
+  static_assert(name.starts_with("GR"));
+  static_assert(!name.starts_with("RE"));
+  static_assert(name.ends_with('N'));
+  static_assert(name.ends_with("EEN"));
+  static_assert(!name.ends_with("EE"));
+  REQUIRE(name.substr().size() == 5);
+  constexpr auto expression = NAMEOF(some_alias_variable);
+  static_assert(expression.find('a', 1) == 5);
+  static_assert(expression.find("alias") == 5);
+  static_assert(expression.rfind('a') == 15);
+  static_assert(expression.rfind("ia", 9) == 7);
+  static_assert(expression.starts_with('s') && expression.starts_with("some"));
+  static_assert(expression.ends_with('e') && expression.ends_with("variable"));
+}
 
 TEST_CASE("string") {
   auto cr = nameof::nameof_enum_flag(Color::RED);
@@ -84,14 +138,39 @@ TEST_CASE("string") {
   REQUIRE(cn.empty());
   REQUIRE(cn.size() == 0);
 
-  auto qualified_name = nameof::detail::full_type_name<const volatile int&&>(nameof::string{"int"});
-  REQUIRE(qualified_name.compare("volatile const int&&") == 0);
+  // GCC 11 falsely reports an SSO overread in std::string move assignment when this call is inlined.
+  auto volatile qualify = &nameof::detail::qualified_type_name<const volatile int&&>;
+  auto qualified_name = qualify(nameof::string{"int"});
+  REQUIRE(qualified_name.compare("const volatile int&&") == 0);
 #if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
   void (* const callback)() = nullptr;
   const auto pointer_name = NAMEOF_FULL_TYPE_RTTI(callback);
   REQUIRE(pointer_name.compare(NAMEOF_FULL_TYPE_EXPR(callback).c_str()) == 0);
 #endif
 }
+
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED) && NAMEOF_TYPE_RTTI_SUPPORTED
+TEST_CASE("RTTI with a throwing string alias") {
+  const AliasStruct value{};
+  MyString::throw_on_construction = true;
+  // Leak sanitizers check that demangled buffers are freed during stack unwinding.
+  CHECK_THROWS_AS(static_cast<void>(NAMEOF_TYPE_RTTI(value)), MyString::ConstructionError);
+  CHECK_THROWS_AS(static_cast<void>(NAMEOF_FULL_TYPE_RTTI(value)), MyString::ConstructionError);
+  CHECK_THROWS_AS(static_cast<void>(NAMEOF_SHORT_TYPE_RTTI(value)), MyString::ConstructionError);
+  MyString::throw_on_construction = false;
+  CHECK(NAMEOF_SHORT_TYPE_RTTI(value).compare("AliasStruct") == 0);
+}
+#endif
+
+#if defined(FMT_VERSION)
+TEST_CASE("fmt with aliases and ranges included after nameof") {
+  CHECK(fmt::format("{:>5}", NAMEOF_TYPE(int)) == "  int");
+  CHECK(fmt::format("{}", nameof::cstring<0>{}).empty());
+  CHECK(fmt::format("{}", nameof::name_view{}).empty());
+  constexpr nameof::cstring<3> embedded_null{nameof::string_view{"a\0b", 3}};
+  CHECK(fmt::format("{}", embedded_null) == std::string("a\0b", 3));
+}
+#endif
 
 TEST_CASE("cstring stream formatting with aliases") {
   std::ostringstream os;
@@ -142,6 +221,7 @@ TEST_CASE("short type names") {
   constexpr nameof::string_view null_name = NAMEOF_SHORT_TYPE(std::nullptr_t);
   static_assert(arithmetic_name.compare("unsigned int") == 0);
   static_assert(null_name.compare("nullptr_t") == 0);
+  static_assert(NAMEOF_SHORT_TYPE(AliasStruct).compare("AliasStruct") == 0);
 #endif
 #if defined(NAMEOF_TYPE_RTTI_SUPPORTED)
   const unsigned int value = 0;
@@ -197,6 +277,8 @@ TEST_CASE("static cstring api") {
 #if defined(NAMEOF_POINTER_SUPPORTED)
   constexpr auto pointer_name = NAMEOF_POINTER(&AliasStruct::static_member);
   REQUIRE(pointer_name.compare("static_member") == 0);
+  static_assert(NAMEOF_POINTER(static_cast<AliasStruct*>(nullptr)).compare("custom_null") == 0);
+  static_assert(NAMEOF_POINTER(static_cast<void*>(nullptr)).compare("nullptr") == 0);
 #endif
 }
 

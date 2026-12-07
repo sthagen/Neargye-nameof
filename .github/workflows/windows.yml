@@ -1,47 +1,74 @@
 name: windows
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md', 'doc/**']
+  pull_request:
+    paths-ignore: ['**.md', 'doc/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   build:
+    name: "${{ matrix.config.compiler }} (${{ matrix.config.os }})"
+    timeout-minutes: 30
     runs-on: ${{ matrix.config.os }}
     strategy:
       fail-fast: false
       matrix:
+        # windows-2022 has VS 2022 and the v142 toolset. windows-2025 and windows-11-arm have VS 2026.
         config:
-        - { os: windows-2022, vs: "Visual Studio 2022" } # https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md#visual-studio-enterprise-2022
-        - { os: windows-2025, vs: "Visual Studio 2026" } # https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md#visual-studio-enterprise-2026
-        platform: [x64, Win32]
-        build_type: [Release, Debug]
+        - { os: windows-2022,   compiler: "msvc-2022", toolset: "",      platforms: "x64 Win32", build_types: "Release Debug" }
+        - { os: windows-2025,   compiler: "msvc-2026", toolset: "",      platforms: "x64 Win32", build_types: "Release Debug" }
+        - { os: windows-2022,   compiler: "msvc-v142", toolset: v142,    platforms: "x64 Win32", build_types: "Release" }
+        - { os: windows-2025,   compiler: "clang-cl",  toolset: ClangCL, platforms: "x64 Win32", build_types: "Release" }
+        - { os: windows-11-arm, compiler: "msvc-2026", toolset: "",      platforms: "ARM64",     build_types: "Release" }
 
-    name: "${{ matrix.config.vs }} / ${{ matrix.platform }} / ${{ matrix.build_type }}"
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
-    - name: Configure
-      run: cmake -S . -B build -A ${{ matrix.platform }}
+    - name: Build and test
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true # Stop on the first failing command.
+        foreach ($platform in "${{ matrix.config.platforms }}" -split ' ') {
+          cmake -S . -B "build-$platform" -A $platform -T "${{ matrix.config.toolset }}"
+          foreach ($buildType in "${{ matrix.config.build_types }}" -split ' ') {
+            Write-Output "::group::$platform / $buildType"
+            cmake --build "build-$platform" --parallel --config $buildType
+            ctest --test-dir "build-$platform" --parallel $env:NUMBER_OF_PROCESSORS --output-on-failure --no-tests=error -C $buildType
+            Write-Output "::endgroup::"
+          }
+        }
 
-    - name: Build
-      run: cmake --build build --parallel $env:NUMBER_OF_PROCESSORS --config ${{ matrix.build_type }}
-
-    - name: Test
-      run: ctest --test-dir build --parallel $env:NUMBER_OF_PROCESSORS --output-on-failure -C ${{ matrix.build_type }}
-
-  clang-cl:
-    name: "Clang-cl / x64 / Release"
+  analyze:
+    name: MSVC code analysis
+    timeout-minutes: 30
     runs-on: windows-2025
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Configure
-      run: cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -T ClangCL
+      # Setting CMAKE_CXX_FLAGS replaces the default flags, so repeat them.
+      # MSBuild sets INCLUDE to the STL and Windows SDK directories. Analyze our code, not them.
+      run: >-
+        cmake -S . -B build -A x64
+        "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc /analyze /external:env:INCLUDE /external:W0 /analyze:external-"
 
-    - name: Build
-      run: cmake --build build --parallel $env:NUMBER_OF_PROCESSORS --config Release
-
-    - name: Test
-      run: ctest --test-dir build --parallel $env:NUMBER_OF_PROCESSORS --output-on-failure -C Release
+    - name: Code analysis
+      run: cmake --build build --parallel --config Release

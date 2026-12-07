@@ -8,12 +8,18 @@
 #include <string_view>
 #include <sstream>
 #include <iomanip>
+#include <initializer_list>
+#include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <array>
+#include <variant>
 
 #if __has_include(<fmt/format.h>)
 #  include <fmt/format.h>
+#  include <fmt/ranges.h> // Checks that the cstring formatter does not conflict with the range formatter.
 #  if defined(FMT_VERSION)
 #    define NAMEOF_TEST_HAS_FMT_FORMAT 1
 #  endif
@@ -40,12 +46,6 @@
 
 #if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
 #  define NAMEOF_TEST_HAS_STD_FORMAT 1
-#endif
-
-#ifdef NDEBUG
-#  define NAMEOF_DEBUG_REQUIRE(...) REQUIRE(__VA_ARGS__)
-#else
-#  define NAMEOF_DEBUG_REQUIRE(...)
 #endif
 
 struct SomeStruct {
@@ -78,6 +78,23 @@ struct QualifiedMembers {
 struct OperatorMembers {
   int operator+(int) const;
   operator int() const;
+  operator unsigned int() const;
+  operator std::string() const;
+  int operator()(int) const;
+  bool operator<(int) const;
+  int operator>>(int) const;
+};
+
+template <auto>
+struct OperatorScope {
+  int field;
+  void method() {}
+  static inline int variable = 0;
+  static void function() {}
+};
+
+struct OperatorScopeConversion {
+  operator OperatorScope<&OperatorMembers::operator()>() const;
 };
 
 struct NameOfTest {
@@ -144,6 +161,10 @@ enum class BoolEnum : bool { Off = false, On = true };
 
 enum class BoolFlag : bool { On = true };
 
+enum class ZeroFlags : unsigned { None = 0, A = 1, B = 2 };
+
+enum class ZeroOnlyFlags : unsigned { None = 0 };
+
 enum class BoolRange : bool { On = true };
 
 template <>
@@ -160,6 +181,22 @@ struct nameof::customize::enum_range<BoolRange> {
   static constexpr int max = 1;
 };
 
+enum class InvertedRangeFlags : unsigned { A = 1, B = 1u << 20 };
+
+// Flags scan the bits of the underlying type and ignore enum_range.
+template <>
+struct nameof::customize::enum_range<InvertedRangeFlags> {
+  static constexpr int min = 5;
+  static constexpr int max = 1;
+};
+
+namespace short_names {
+union Union {
+  int i;
+  float f;
+};
+} // namespace short_names
+
 enum class OutOfRange {
   too_low = NAMEOF_ENUM_RANGE_MIN - 1,
   required_to_work = 0,
@@ -171,6 +208,10 @@ enum class EntirelyOutOfRange {
   too_high = NAMEOF_ENUM_RANGE_MAX + 1
 };
 
+enum class ForwardDeclaredEnum : int;
+
+enum class EmptyEnum {};
+
 enum class CustomEnum { default_name = 1, custom_name = 2 };
 
 namespace {
@@ -178,7 +219,24 @@ enum class HiddenEnum { A = 1 };
 namespace {
 enum class NestedHiddenEnum { A = 1 };
 }
+
+inline constexpr auto hidden_lambda_enum_name = [] {
+  enum class LambdaEnum { A = 1 };
+  return nameof::nameof_enum(LambdaEnum::A);
+};
 }
+
+inline constexpr auto lambda_enum_name = [](int value) {
+  enum class LambdaEnum { A = 1, B = 2 };
+  return nameof::nameof_enum(static_cast<LambdaEnum>(value));
+};
+
+struct {
+  enum class Enum { A = 1, B = 2 };
+  Enum value = Enum::B;
+} unnamed_class_enum_holder;
+
+using UnnamedClassEnum = decltype(unnamed_class_enum_holder)::Enum;
 
 struct CustomNameTarget {
   int member = 0;
@@ -188,6 +246,9 @@ inline int custom_pointer_value = 0;
 
 template <>
 constexpr nameof::string_view nameof::customize::enum_name<CustomEnum>(CustomEnum value) noexcept {
+  if (value == CustomEnum{}) {
+    return "nothing";
+  }
   switch (value) {
     case CustomEnum::custom_name:
       return "custom enum";
@@ -208,27 +269,338 @@ static_assert(nameof::detail::cmp_less(-1, 0u));
 static_assert(!nameof::detail::cmp_less(0u, -1));
 static_assert(nameof::detail::cmp_less(-1, static_cast<char>(0)));
 static_assert(!nameof::detail::cmp_less(static_cast<char>(0), -1));
+
+TEST_CASE_TEMPLATE("mixed integer comparisons at boundaries", T, bool, char, signed char, unsigned char,
+                   short, unsigned short, int, unsigned int, long, unsigned long, long long, unsigned long long) {
+  using nameof::detail::cmp_less;
+  constexpr auto min{(std::numeric_limits<T>::min)()};
+  constexpr auto max{(std::numeric_limits<T>::max)()};
+  constexpr auto unsigned_max{(std::numeric_limits<unsigned long long>::max)()};
+  static_assert(cmp_less(min, max));
+  static_assert(!cmp_less(min, min));
+  static_assert(!cmp_less(max, max));
+  static_assert(cmp_less(false, T{1}));
+  static_assert(cmp_less(T{0}, true));
+  static_assert(!cmp_less(true, T{0}));
+  static_assert(!cmp_less(T{1}, false));
+  static_assert(cmp_less(0, max));
+  static_assert(!cmp_less(max, 0));
+  static_assert(cmp_less(min, unsigned_max));
+  static_assert(!cmp_less(unsigned_max, min));
+  if constexpr (std::is_signed_v<T>) {
+    static_assert(cmp_less(min, 0u));
+    static_assert(!cmp_less(0u, min));
+    static_assert(cmp_less(min, false));
+    static_assert(!cmp_less(false, min));
+    static_assert(cmp_less(max, unsigned_max));
+    static_assert(!cmp_less(unsigned_max, max));
+  } else {
+    static_assert(cmp_less(-1, min));
+    static_assert(!cmp_less(min, -1));
+    static_assert(cmp_less((std::numeric_limits<long long>::min)(), max));
+    static_assert(!cmp_less(max, (std::numeric_limits<long long>::min)()));
+  }
+}
 #endif
 
 constexpr ::nameof::cstring<3> cstring_abc{::nameof::string_view{"abc"}};
 constexpr ::nameof::cstring<3> cstring_abd{::nameof::string_view{"abd"}};
 static_assert(std::is_nothrow_default_constructible_v<::nameof::cstring<0>>);
+static_assert(!std::is_default_constructible_v<::nameof::cstring<3>>);
+static_assert(std::is_same_v<::nameof::cstring<0>::value_type, char>);
+static_assert(std::is_same_v<::nameof::cstring<3>::value_type, char>);
+static_assert(std::is_same_v<std::iterator_traits<::nameof::cstring<3>::iterator>::value_type, ::nameof::cstring<3>::value_type>);
+static_assert(std::is_same_v<::nameof::cstring<3>::value_type, ::nameof::string_view::value_type>);
+static_assert(std::is_same_v<::nameof::cstring<0>::size_type, ::nameof::string_view::size_type>);
+static_assert(std::is_same_v<::nameof::cstring<3>::size_type, ::nameof::string_view::size_type>);
+static_assert(std::is_same_v<decltype(std::declval<const ::nameof::cstring<0>&>()[0]), const char&>);
+static_assert(std::is_same_v<decltype(std::declval<const ::nameof::cstring<0>&>().front()), const char&>);
+static_assert(std::is_same_v<decltype(std::declval<const ::nameof::cstring<0>&>().back()), const char&>);
+
+// Generic string code must work with empty names and compile cleanly with -Wconversion.
+template <typename S>
+constexpr std::size_t count_char(const S& s, char c) noexcept {
+  std::size_t count = 0;
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == c) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+template <typename S>
+constexpr bool has_matching_ends(const S& s) noexcept {
+  return s.empty() || (s.front() == s[0] && s.back() == s[s.size() - 1]);
+}
+
+static_assert(count_char(cstring_abc, 'b') == 1);
+static_assert(count_char(::nameof::cstring<0>{}, 'b') == 0);
+static_assert(has_matching_ends(cstring_abc));
+static_assert(has_matching_ends(::nameof::cstring<0>{}));
+static_assert(::nameof::cstring<0>{}.front() == '\0' && ::nameof::cstring<0>{}.back() == '\0');
+
+// Pointers from empty temporaries must remain valid after the full expression. data() and c_str() are lifetimebound, so they are checked below.
+constexpr const char* cstring_empty_pointers[] = {
+  ::nameof::cstring<0>{}.begin(),
+  ::nameof::cstring<0>{}.end(),
+  &::nameof::cstring<0>{}.front(),
+  &::nameof::cstring<0>{}.back()
+};
+static_assert([] {
+  for (const auto* p : cstring_empty_pointers) {
+    if (p != cstring_empty_pointers[0] || *p != '\0') {
+      return false;
+    }
+  }
+  return true;
+}());
+static_assert(::nameof::cstring<0>{}.data() == cstring_empty_pointers[0] && ::nameof::cstring<0>{}.c_str() == cstring_empty_pointers[0]);
+
 static_assert(std::is_nothrow_copy_constructible_v<::nameof::cstring<3>>);
 static_assert(std::is_nothrow_move_constructible_v<::nameof::cstring<3>>);
 static_assert(std::is_nothrow_copy_assignable_v<::nameof::cstring<3>>);
 static_assert(std::is_nothrow_move_assignable_v<::nameof::cstring<3>>);
 static_assert(std::is_nothrow_destructible_v<::nameof::cstring<3>>);
+static_assert(std::is_trivially_copyable_v<::nameof::cstring<3>>);
+static_assert(std::is_trivially_destructible_v<::nameof::cstring<3>>);
+static_assert([] {
+  auto a = ::nameof::cstring<3>{"abc"};
+  a = ::nameof::cstring<3>{"xyz"};
+  return a == "xyz";
+}());
 static_assert(noexcept(cstring_abc.compare(std::declval<::nameof::string_view>())));
 static_assert(!noexcept(cstring_abc.str()));
 static_assert(!noexcept(static_cast<::nameof::string>(cstring_abc)));
 static_assert(!(cstring_abc == cstring_abd));
 static_assert(cstring_abc != cstring_abd);
 static_assert(cstring_abc < cstring_abd);
+static_assert(!(cstring_abc < cstring_abc) && !(::nameof::string_view{"abc"} > cstring_abc));
 static_assert(cstring_abc <= cstring_abd);
 static_assert(!(cstring_abc > cstring_abd));
 static_assert(!(cstring_abc >= cstring_abd));
+
+constexpr ::nameof::cstring<4> cstring_abcd{::nameof::string_view{"abcd"}};
+static_assert(cstring_abc != cstring_abcd && cstring_abc < cstring_abcd && cstring_abcd > cstring_abc);
+static_assert(!(cstring_abc == cstring_abcd) && cstring_abc <= cstring_abcd && cstring_abcd >= cstring_abc);
+static_assert(cstring_abc == ::nameof::string_view{"abc"} && ::nameof::string_view{"abc"} == cstring_abc);
+static_assert(cstring_abc < ::nameof::string_view{"abd"} && ::nameof::string_view{"abd"} > cstring_abc);
+static_assert(cstring_abc == "abc" && "abc" == cstring_abc && "abd" != cstring_abc);
+static_assert(::nameof::cstring<0>{} == "" && ::nameof::cstring<0>{} < cstring_abc);
+
+TEST_CASE("cstring comparisons with std::string") {
+  REQUIRE(cstring_abc == std::string{"abc"});
+  REQUIRE(std::string{"abd"} > cstring_abc);
+}
+
+TEST_CASE("cstring equality with different lengths and embedded nulls") {
+  constexpr nameof::cstring<0> empty{};
+  constexpr nameof::cstring<3> value{nameof::string_view{"a\0b", 3}};
+  constexpr nameof::cstring<2> prefix{nameof::string_view{"a\0", 2}};
+  constexpr nameof::cstring<3> other{nameof::string_view{"a\0c", 3}};
+  constexpr nameof::string_view null_view{};
+  static_assert(empty == null_view && null_view == empty);
+  static_assert(!(empty != null_view) && !(null_view != empty));
+  static_assert(value == value && !(value != value));
+  static_assert(value != prefix && prefix != value);
+  static_assert(!(value == prefix) && !(prefix == value));
+  static_assert(value != other && !(value == other));
+  static_assert(value != null_view && null_view != value);
+  static_assert(!(value == null_view) && !(null_view == value));
+
+  std::string text{"a\0bc", 4};
+  for (std::size_t size = 0; size <= text.size(); ++size) {
+    const nameof::string_view view{text.data(), size};
+    const bool equal = size == 3;
+    REQUIRE((value == view) == equal);
+    REQUIRE((view == value) == equal);
+    REQUIRE((value != view) != equal);
+    REQUIRE((view != value) != equal);
+    REQUIRE((empty == view) == (size == 0));
+    REQUIRE((view == empty) == (size == 0));
+  }
+  text[2] = 'c';
+  const nameof::string_view view{text.data(), 3};
+  REQUIRE(value != view);
+  REQUIRE(view != value);
+  REQUIRE_FALSE(value == view);
+  REQUIRE_FALSE(view == value);
+}
+
 static_assert(nameof::detail::pretty_name("(").empty());
 static_assert(nameof::detail::pretty_name("<").empty());
+static_assert(nameof::detail::expression_name("static_cast<long>(v)").empty() && nameof::detail::expression_name("dynamic_cast<B&>(*p)", false).empty());
+static_assert(nameof::detail::expression_name("std::any_cast<int>(a)") == "any_cast" && nameof::detail::expression_name("my_const_cast(v)") == "my_const_cast");
+
+TEST_CASE("expressions without a name") {
+  using nameof::detail::expression_name;
+
+  // A keyword before its operand is not a name.
+  static_assert(expression_name("long(v)").empty() && expression_name("sizeof(v)").empty() && expression_name("typeid(v)").empty());
+  static_assert(expression_name("static_cast <long>(v)").empty() && expression_name("static_cast <long>(v)", false).empty());
+  static_assert(expression_name("*static_cast<int*>(p)").empty() && expression_name("-long(v)").empty());
+  static_assert(expression_name("integer(v)") == "integer" && expression_name("ns::long_name<int>(v)", false) == "long_name<int>");
+
+  // Operators and C-style casts give the name of the last operand.
+  static_assert(expression_name("-v") == "v" && expression_name("(long)v") == "v" && expression_name("a + v") == "v" && expression_name("!f()") == "f");
+  static_assert(expression_name("*p") == "p" && expression_name("**&p") == "p" && expression_name("& v") == "v" && expression_name("&S::m") == "m");
+  static_assert(expression_name("(*p).m") == "m" && expression_name("a->m") == "m" && expression_name("a -> m") == "m" && expression_name("a . m") == "m");
+  static_assert(expression_name("a.*m") == "m" && expression_name("a->*m") == "m" && expression_name("::v") == "v" && expression_name("a.template f<int>()") == "f");
+  static_assert(expression_name("static_cast<S&>(s).m") == "m" && expression_name("a.f<int>(-1, !b)", false) == "f<int>" && expression_name("sizeof v") == "v");
+}
+
+TEST_CASE("expression name parsing") {
+  using nameof::detail::pretty_name;
+  static_assert(pretty_name("ns::outer<inner<int>, tag<void()>> (call(1, (2)))") == "outer");
+  static_assert(pretty_name("ns::outer<inner<int>, tag<void()>> (call(1, (2)))", false) == "outer<inner<int>, tag<void()>>");
+  static_assert(pretty_name("ns::outer <inner<int>> ()()") == "outer");
+  static_assert(pretty_name("ns::outer <inner<int>> ()()", false) == "outer <inner<int>>");
+  static_assert(pretty_name("object.field_2   ") == "field_2");
+  static_assert(pretty_name("object.field_2   ", false) == "field_2");
+  static_assert(pretty_name("ns::R") == "R");
+  static_assert(pretty_name("ns::u8name") == "u8name");
+  static_assert(pretty_name("name>").empty());
+
+  for (const auto expression : {"", "   ", "()", "<>", "name(", "name)", "name<", "ns::",
+                                "42", "3.14", "\"text\"", "'x'", "R\"(text)\"", "L\"text\"", "L'x'",
+                                "U\"text\"", "U'x'", "u\"text\"", "u'x'", "u8\"text\"", "u8'x'",
+                                "LR\"(text)\"", "UR\"(text)\"", "uR\"(text)\"", "u8R\"(text)\"",
+                                "'a'_x", "u8'a'_x", "L'a'_x"}) {
+    CAPTURE(std::string{expression});
+    REQUIRE(pretty_name(expression).empty());
+    REQUIRE(pretty_name(expression, false).empty());
+  }
+}
+
+template <auto>
+void SomeMethod5();
+
+template <auto>
+struct SomeBox {};
+
+TEST_CASE("expression suffix parsing") {
+  using nameof::detail::pretty_name;
+
+  // Template and call suffixes.
+  static_assert(pretty_name("ns::outer<inner<void(int)>>::value") == "value");
+  static_assert(pretty_name("ns::outer<int>::method<tag<void()>>((1), call(2))()") == "method");
+  static_assert(pretty_name("ns::outer<int>::method<tag<void()>>((1), call(2))()", false) == "method<tag<void()>>");
+  static_assert(pretty_name("ns::name<>()()") == "name");
+  static_assert(pretty_name("ns::name<>()()", false) == "name<>");
+  static_assert(pretty_name("ns::name") == "name");
+  static_assert(pretty_name("ns::name", false) == "name");
+  static_assert(pretty_name("ns::name  ", false) == "name");
+  static_assert(pretty_name("ns::123").empty());
+
+  // '>' inside parentheses and nested groups.
+  static_assert(pretty_name("ns::f<(1 > 0)>") == "f");
+  static_assert(pretty_name("ns::f<(1 > 0)>", false) == "f<(1 > 0)>");
+  static_assert(pretty_name("ns::g<sizeof(int[2])>") == "g");
+  static_assert(pretty_name("p->m<(1 > 0)>()") == "m");
+  static_assert(pretty_name("(a < b ? p : q)->f<int>()") == "f");
+  static_assert(pretty_name("ns::f<p->m>") == "f");
+  static_assert(pretty_name("ns::f<p->m>", false) == "f<p->m>");
+  static_assert(pretty_name("[v = a < b] { return object; }().f<int>()") == "f");
+  static_assert(NAMEOF(SomeMethod5<(1 > 0)>) == "SomeMethod5");
+  static_assert(NAMEOF_FULL(SomeMethod5<(1 > 0)>) == "SomeMethod5<(1 > 0)>");
+  static_assert(NAMEOF_FULL(SomeMethod5<(8 >> 1)>()) == "SomeMethod5<(8 >> 1)>");
+
+  // Character and string literals.
+  static_assert(pretty_name("ns::Box<'>'>") == "Box");
+  static_assert(pretty_name("ns::Box<'<'>") == "Box");
+  static_assert(pretty_name(R"(ns::Box<'\''>)") == "Box");
+  static_assert(pretty_name(R"(ns::Box<'\\'>)") == "Box");
+  static_assert(pretty_name("ns::f(')')") == "f");
+  static_assert(pretty_name(R"test(ns::f(")("))test") == "f");
+  static_assert(pretty_name(R"test(ns::f("\")"))test") == "f");
+  static_assert(pretty_name(R"test(ns::f(")"sv))test") == "f");
+  static_assert(pretty_name(R"test(ns::f("a"_suffix"("))test") == "f");
+  static_assert(pretty_name("ns::f('('_x)") == "f");
+  static_assert(pretty_name(R"test(ns::f(L'a', u'(', U')', u8'x', L"(", u")", U"[", u8"]"))test") == "f");
+  static_assert(pretty_name(R"test(ns::f("\\", "\"()", '\'', '\\'))test") == "f");
+  static_assert(pretty_name(R"(operator""_x)").empty());
+  static_assert(pretty_name("42 + x").empty());
+  static_assert(NAMEOF(SomeMethod5<'>'>) == "SomeMethod5");
+  static_assert(NAMEOF_FULL(SomeMethod5<'>'>) == "SomeMethod5<'>'>");
+  static_assert(NAMEOF(std::char_traits<char>::to_int_type(u8'a')) == "to_int_type");
+  static_assert(NAMEOF(std::char_traits<char>::to_int_type(true?'a':'b')) == "to_int_type");
+  static_assert(NAMEOF_FULL(::SomeMethod5<(true?'a':'b')>()) == "SomeMethod5<(true?'a':'b')>");
+#if defined(NAMEOF_TYPE_SUPPORTED)
+  static_assert(NAMEOF_SHORT_TYPE(SomeBox<'>'>) == "SomeBox");
+  static_assert(NAMEOF_SHORT_TYPE(SomeBox<'<'>) == "SomeBox");
+  static_assert(NAMEOF_SHORT_TYPE(short_names::Union) == "Union");
+#endif
+
+  // Digit separators.
+  static_assert(pretty_name("ns::g<1'000>") == "g");
+  static_assert(pretty_name("ns::g<0xFF'FF>()") == "g");
+  static_assert(NAMEOF(std::make_pair(0x1.ffff'ffffp0, "x")) == "make_pair");
+  static_assert(NAMEOF(std::make_pair(1.e1'0, "x")) == "make_pair");
+
+  // MSVC quoted scopes.
+  static_assert(pretty_name("Box<`anonymous namespace'::X>") == "Box");
+  static_assert(pretty_name("Box<struct `void __cdecl `anonymous namespace'::f(void)'::Local>") == "Box");
+  static_assert(pretty_name("f<`anonymous namespace'::X>('a')") == "f");
+
+  // Unbalanced suffixes.
+  static_assert(pretty_name("name() ").empty());
+  static_assert(pretty_name("ns::name<").empty());
+  static_assert(pretty_name("ns::name>").empty());
+  static_assert(pretty_name("ns::name(").empty());
+  static_assert(pretty_name("ns::name)").empty());
+}
+
+TEST_CASE("many expression literals") {
+  // Keep 128 separate literals to catch repeated constexpr scanning.
+  static_assert(NAMEOF(std::char_traits<char>::length(
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x"
+    "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x" "x")) == "length");
+}
+
+TEST_CASE("operator keyword boundaries") {
+  using nameof::detail::pretty_member_name;
+  static_assert(pretty_member_name("ns::operator_name") == "operator_name");
+  static_assert(pretty_member_name("ns::cooperator") == "cooperator");
+  static_assert(pretty_member_name("ns::Operator") == "Operator");
+  static_assert(pretty_member_name("&ns::Cooperator::field") == "field");
+  static_assert(pretty_member_name("&operator_ns::S::field") == "field");
+  static_assert(pretty_member_name("ns::operator int").empty());
+  static_assert(pretty_member_name("ns::operator unsigned int").empty());
+}
+
+TEST_CASE("enum name validity") {
+  using nameof::detail::enum_name_valid;
+  // Portable checks cover GCC, Clang and MSVC spellings.
+  static_assert(enum_name_valid("constexpr bool nameof::detail::nv() [with auto V = Color::RED"));
+  static_assert(enum_name_valid("bool nameof::detail::nv() [V = RED"));
+  static_assert(enum_name_valid("bool __cdecl nameof::detail::nv<RED"));
+  static_assert(enum_name_valid("auto __cdecl nameof::detail::n<enum Color,RED"));
+  static_assert(enum_name_valid("bool __cdecl nameof::detail::nv<`anonymous namespace'::Color::RED"));
+  static_assert(enum_name_valid("bool nameof::detail::nv() [V = f()::Local::\u65E5\u672C"));
+  static_assert(!enum_name_valid("constexpr bool nameof::detail::nv() [with auto V = (Color)5"));
+  static_assert(!enum_name_valid("constexpr bool nameof::detail::nv() [with auto V = (Color)-1"));
+  static_assert(!enum_name_valid("bool __cdecl nameof::detail::nv<(enum Color)0x5"));
+  static_assert(!enum_name_valid("auto __cdecl nameof::detail::n<enum Flag,(enum Flag)true"));
+  static_assert(!enum_name_valid("RED"));
+  static_assert(!enum_name_valid(""));
+}
+
+#if defined(_MSC_VER) && !defined(__clang__)
+TEST_CASE("function template argument parsing") {
+  using nameof::detail::pretty_function_name;
+  static_assert(pretty_function_name("auto __cdecl nameof::detail::p<void __cdecl ns::f<tag<void()>>(int)>(void) noexcept") == "f");
+  static_assert(pretty_function_name("auto __cdecl nameof::detail::p<void __cdecl ns::f<tag<&T::operator<>>(int)>(void) noexcept").empty());
+  static_assert(pretty_function_name("auto __cdecl nameof::detail::p<void __cdecl ns::f<tag<&T::operator_name>>(int)>(void) noexcept") == "f");
+  static_assert(pretty_function_name("auto __cdecl nameof::detail::p<void __cdecl ns::f<tag<void()>").empty());
+}
+#endif
+
 static_assert(NAMEOF(SomeMethod3 ()) == "SomeMethod3");
 static_assert(NAMEOF(SomeMethod4<int, float> (1)) == "SomeMethod4");
 static_assert(NAMEOF_FULL(SomeMethod4<int, float> (1)) == "SomeMethod4<int, float>");
@@ -243,23 +615,28 @@ static_assert(nameof::nameof_type<long>() >= nameof::nameof_type<long>());
 
 #if defined(NAMEOF_ENUM_SUPPORTED)
 #  if !defined(NAMEOF_TEST_STD_REFLECTION)
-static_assert(nameof::detail::is_valid<Color, -12>(), "nameof::detail::is_valid requires valid enum values.");
-static_assert(!nameof::detail::is_valid<Color, 0>(), "nameof::detail::is_valid requires invalid enum values.");
-static_assert(nameof::detail::is_valid<Numbers, 127>(), "nameof::detail::is_valid requires valid enum values.");
-static_assert(!nameof::detail::is_valid<Numbers, 0>(), "nameof::detail::is_valid requires invalid enum values.");
-static_assert(nameof::detail::is_valid<AnimalFlags, 1>(), "nameof::detail::is_valid requires valid flag values.");
-static_assert(!nameof::detail::is_valid<AnimalFlags, 3>(), "nameof::detail::is_valid requires invalid flag values.");
-static_assert(nameof::detail::is_valid<CustomEnum, 2>(), "nameof::detail::is_valid requires custom enum names.");
-static_assert(!nameof::detail::is_valid<CustomEnum, 0>(), "nameof::detail::is_valid requires invalid custom enum values.");
-static_assert(nameof::detail::is_valid<HiddenEnum, 1>(), "nameof::detail::is_valid requires anonymous namespace enum values.");
-static_assert(!nameof::detail::is_valid<HiddenEnum, 0>(), "nameof::detail::is_valid requires invalid anonymous namespace enum values.");
-static_assert(nameof::detail::is_valid<NestedHiddenEnum, 1>(), "nameof::detail::is_valid requires nested anonymous namespace enum values.");
-static_assert(!nameof::detail::is_valid<NestedHiddenEnum, 0>(), "nameof::detail::is_valid requires invalid nested anonymous namespace enum values.");
+static_assert(nameof::detail::nv<nameof::detail::enum_cast<Color>(-12)>(), "nameof::detail::nv requires valid enum values.");
+static_assert(!nameof::detail::nv<nameof::detail::enum_cast<Color>(0)>(), "nameof::detail::nv requires invalid enum values.");
+static_assert(nameof::detail::nv<nameof::detail::enum_cast<Numbers>(127)>(), "nameof::detail::nv requires valid enum values.");
+static_assert(!nameof::detail::nv<nameof::detail::enum_cast<Numbers>(0)>(), "nameof::detail::nv requires invalid enum values.");
+static_assert(nameof::detail::nv<nameof::detail::enum_cast<AnimalFlags>(1)>(), "nameof::detail::nv requires valid flag values.");
+static_assert(!nameof::detail::nv<nameof::detail::enum_cast<AnimalFlags>(3)>(), "nameof::detail::nv requires invalid flag values.");
+static_assert(nameof::detail::nv<nameof::detail::enum_cast<HiddenEnum>(1)>(), "nameof::detail::nv requires anonymous namespace enum values.");
+static_assert(!nameof::detail::nv<nameof::detail::enum_cast<HiddenEnum>(0)>(), "nameof::detail::nv requires invalid anonymous namespace enum values.");
+static_assert(nameof::detail::nv<nameof::detail::enum_cast<NestedHiddenEnum>(1)>(), "nameof::detail::nv requires nested anonymous namespace enum values.");
+static_assert(!nameof::detail::nv<nameof::detail::enum_cast<NestedHiddenEnum>(0)>(), "nameof::detail::nv requires invalid nested anonymous namespace enum values.");
 #  endif
 static_assert(nameof::nameof_enum(HiddenEnum::A) == "A", "nameof::nameof_enum requires anonymous namespace enum values.");
 static_assert(NAMEOF_ENUM_CONST(HiddenEnum::A) == "A", "NAMEOF_ENUM_CONST requires anonymous namespace enum values.");
 static_assert(nameof::nameof_enum(NestedHiddenEnum::A) == "A", "nameof::nameof_enum requires nested anonymous namespace enum values.");
 static_assert(NAMEOF_ENUM_CONST(NestedHiddenEnum::A) == "A", "NAMEOF_ENUM_CONST requires nested anonymous namespace enum values.");
+static_assert(hidden_lambda_enum_name() == "A", "nameof::nameof_enum requires enum values declared in a lambda.");
+static_assert(lambda_enum_name(2) == "B", "nameof::nameof_enum requires enum values declared in a lambda.");
+static_assert(lambda_enum_name(3).empty(), "nameof::nameof_enum requires invalid enum values declared in a lambda.");
+static_assert(lambda_enum_name(-1).empty(), "nameof::nameof_enum requires invalid enum values declared in a lambda.");
+static_assert(nameof::nameof_enum(UnnamedClassEnum::B) == "B", "nameof::nameof_enum requires unnamed class enum values.");
+static_assert(nameof::nameof_enum(static_cast<UnnamedClassEnum>(0)).empty(), "nameof::nameof_enum requires invalid unnamed class enum values.");
+static_assert(NAMEOF_ENUM_CONST(UnnamedClassEnum::B) == "B", "NAMEOF_ENUM_CONST requires unnamed class enum values.");
 #endif
 
 template <>
@@ -287,6 +664,11 @@ constexpr nameof::string_view nameof::customize::member_name<&CustomNameTarget::
 template <>
 constexpr nameof::string_view nameof::customize::pointer_name<&custom_pointer_value>() noexcept {
   return "custom_pointer";
+}
+
+template <>
+constexpr nameof::string_view nameof::customize::pointer_name<static_cast<CustomNameTarget*>(nullptr)>() noexcept {
+  return "custom_null";
 }
 
 #if defined(NAMEOF_ENUM_SUPPORTED) && NAMEOF_ENUM_SUPPORTED
@@ -326,6 +708,83 @@ const SomeClass<int> volatile * ptr_c = nullptr;
 const Color color = Color::RED;
 
 template <typename T, typename = void>
+struct has_nameof_enum : std::false_type {};
+
+template <typename T>
+struct has_nameof_enum<T, std::void_t<decltype(nameof::nameof_enum(std::declval<T>()))>> : std::true_type {};
+
+template <typename T, typename = void>
+struct has_nameof_enum_or : std::false_type {};
+
+template <typename T>
+struct has_nameof_enum_or<T, std::void_t<decltype(nameof::nameof_enum_or(std::declval<T>(), nameof::string_view{}))>> : std::true_type {};
+
+template <typename T, typename = void>
+struct has_nameof_enum_flag : std::false_type {};
+
+template <typename T>
+struct has_nameof_enum_flag<T, std::void_t<decltype(nameof::nameof_enum_flag(std::declval<T>()))>> : std::true_type {};
+
+template <auto V, typename = void>
+struct has_nameof_enum_const : std::false_type {};
+
+template <auto V>
+struct has_nameof_enum_const<V, std::void_t<decltype(nameof::nameof_enum<V>())>> : std::true_type {};
+
+template <auto V, typename = void>
+struct has_nameof_member : std::false_type {};
+
+template <auto V>
+struct has_nameof_member<V, std::void_t<decltype(nameof::nameof_member<V>())>> : std::true_type {};
+
+template <auto V, typename = void>
+struct has_nameof_pointer : std::false_type {};
+
+template <auto V>
+struct has_nameof_pointer<V, std::void_t<decltype(nameof::nameof_pointer<V>())>> : std::true_type {};
+
+static_assert(has_nameof_enum<Color>::value);
+static_assert(has_nameof_enum<const Color&>::value);
+static_assert(!has_nameof_enum<int>::value);
+static_assert(!has_nameof_enum<Color*>::value);
+static_assert(!has_nameof_enum<SomeStruct>::value);
+static_assert(has_nameof_enum_or<Color>::value);
+static_assert(has_nameof_enum_or<const Color&>::value);
+static_assert(!has_nameof_enum_or<int>::value);
+static_assert(!has_nameof_enum_or<Color*>::value);
+static_assert(!has_nameof_enum_or<SomeStruct>::value);
+static_assert(has_nameof_enum_flag<AnimalFlags>::value);
+static_assert(has_nameof_enum_flag<const AnimalFlags&>::value);
+static_assert(!has_nameof_enum_flag<int>::value);
+static_assert(!has_nameof_enum_flag<AnimalFlags*>::value);
+static_assert(!has_nameof_enum_flag<SomeStruct>::value);
+static_assert(!has_nameof_enum_const<42>::value);
+static_assert(!has_nameof_enum_const<nullptr>::value);
+static_assert(!has_nameof_member<42>::value);
+static_assert(!has_nameof_member<nullptr>::value);
+static_assert(!has_nameof_member<&someglobalvariable>::value);
+static_assert(!has_nameof_member<&SomeMethod3>::value);
+static_assert(!has_nameof_pointer<42>::value);
+static_assert(!has_nameof_pointer<nullptr>::value);
+static_assert(!has_nameof_pointer<&SomeStruct::somefield>::value);
+static_assert(!has_nameof_pointer<&SomeStruct::SomeMethod1>::value);
+
+#if defined(NAMEOF_ENUM_SUPPORTED) && NAMEOF_ENUM_SUPPORTED
+static_assert(has_nameof_enum_const<Color::RED>::value);
+#endif
+#if defined(NAMEOF_MEMBER_SUPPORTED) && NAMEOF_MEMBER_SUPPORTED
+static_assert(has_nameof_member<&SomeStruct::somefield>::value);
+static_assert(has_nameof_member<&SomeStruct::SomeMethod1>::value);
+static_assert(has_nameof_member<static_cast<int SomeStruct::*>(nullptr)>::value);
+#endif
+#if defined(NAMEOF_POINTER_SUPPORTED) && NAMEOF_POINTER_SUPPORTED
+static_assert(has_nameof_pointer<&someglobalvariable>::value);
+static_assert(has_nameof_pointer<&SomeMethod3>::value);
+static_assert(has_nameof_pointer<&SomeMethod4<int, int>>::value);
+static_assert(has_nameof_pointer<static_cast<int*>(nullptr)>::value);
+#endif
+
+template <typename T, typename = void>
 struct has_nameof_short_type : std::false_type {};
 
 template <typename T>
@@ -338,6 +797,41 @@ static_assert(!has_nameof_short_type<SomeStruct* const>::value);
 static_assert(!has_nameof_short_type<SomeStruct*&>::value);
 static_assert(!has_nameof_short_type<SomeStruct[2]>::value);
 static_assert(!has_nameof_short_type<SomeStruct(&)[2]>::value);
+static_assert(!has_nameof_short_type<void(int)>::value);
+static_assert(!has_nameof_short_type<void(&)(int)>::value);
+static_assert(!has_nameof_short_type<int SomeStruct::*>::value);
+static_assert(!has_nameof_short_type<void (SomeStruct::*)(int)>::value);
+
+#if defined(NAMEOF_TYPE_RTTI_SUPPORTED) && NAMEOF_TYPE_RTTI_SUPPORTED
+static_assert(!std::is_copy_constructible_v<nameof::detail::demangled_name>);
+static_assert(!std::is_copy_assignable_v<nameof::detail::demangled_name>);
+static_assert(!std::is_move_constructible_v<nameof::detail::demangled_name>);
+static_assert(!std::is_move_assignable_v<nameof::detail::demangled_name>);
+static_assert(std::is_nothrow_destructible_v<nameof::detail::demangled_name>);
+
+template <typename T, typename = void>
+struct has_nameof_short_type_rtti : std::false_type {};
+
+template <typename T>
+struct has_nameof_short_type_rtti<T, std::void_t<decltype(NAMEOF_SHORT_TYPE_RTTI(std::declval<T>()))>> : std::true_type {};
+
+static_assert(has_nameof_short_type_rtti<SomeStruct>::value);
+static_assert(has_nameof_short_type_rtti<const volatile SomeStruct&>::value);
+static_assert(has_nameof_short_type_rtti<int>::value);
+static_assert(has_nameof_short_type_rtti<std::nullptr_t>::value);
+static_assert(!has_nameof_short_type_rtti<SomeStruct*>::value);
+static_assert(!has_nameof_short_type_rtti<SomeStruct* const>::value);
+static_assert(!has_nameof_short_type_rtti<SomeStruct*&>::value);
+static_assert(!has_nameof_short_type_rtti<SomeStruct[2]>::value);
+static_assert(!has_nameof_short_type_rtti<SomeStruct(&)[2]>::value);
+static_assert(!has_nameof_short_type_rtti<void(int)>::value);
+static_assert(!has_nameof_short_type_rtti<void(&)(int)>::value);
+static_assert(!has_nameof_short_type_rtti<void(&)() noexcept>::value);
+static_assert(!has_nameof_short_type_rtti<int SomeStruct::*>::value);
+static_assert(!has_nameof_short_type_rtti<int SomeStruct::* const&>::value);
+static_assert(!has_nameof_short_type_rtti<void (SomeStruct::*)(int)>::value);
+static_assert(!has_nameof_short_type_rtti<void (SomeStruct::*)() const & noexcept>::value);
+#endif
 
 template <typename Name>
 void require_cstring_contract(const Name& name, ::nameof::string_view expected) {
@@ -380,11 +874,48 @@ void require_string_contract(const ::nameof::string& value, ::nameof::string_vie
 
 template <typename Name>
 void require_static_cstring_api_contract(const Name& name, ::nameof::string_view expected) {
-  static_assert(std::is_convertible_v<const Name&, ::nameof::string_view>);
-  static_assert(!std::is_convertible_v<Name, ::nameof::string_view>);
+  static_assert(std::is_same_v<Name, ::nameof::name_view>);
   static_assert(std::is_constructible_v<::nameof::string, const Name&>);
   require_cstring_contract(name, expected);
   require_string_contract(::nameof::string{name}, expected);
+}
+
+TEST_CASE("runtime calls through function pointers") {
+  // Taking their addresses prevents compile-time-only declarations from passing these tests.
+#if defined(NAMEOF_ENUM_SUPPORTED) && NAMEOF_ENUM_SUPPORTED
+  auto volatile enum_name = &nameof::nameof_enum<Color>;
+  auto volatile enum_const_name = &nameof::nameof_enum<Color::RED>;
+  auto volatile enum_or_name = &nameof::nameof_enum_or<Color>;
+  auto volatile enum_flag_name = &nameof::nameof_enum_flag<AnimalFlags>;
+  CHECK(enum_name(Color::GREEN) == "GREEN");
+  CHECK(enum_name(static_cast<Color>(0)).empty());
+  CHECK(enum_const_name() == "RED");
+  CHECK(enum_or_name(Color::BLUE, "fallback") == "BLUE");
+  CHECK(enum_or_name(static_cast<Color>(0), "fallback") == "fallback");
+  CHECK(enum_flag_name(static_cast<AnimalFlags>(HasClaws | CanFly), '+') == "HasClaws+CanFly");
+#endif
+#if defined(NAMEOF_TYPE_SUPPORTED) && NAMEOF_TYPE_SUPPORTED
+  auto volatile type_name = &nameof::nameof_type<const SomeStruct&>;
+  auto volatile full_type_name = &nameof::nameof_full_type<const SomeStruct&>;
+  auto volatile short_type_name = &nameof::nameof_short_type<const SomeStruct&>;
+  CHECK(type_name() == NAMEOF_TYPE(SomeStruct));
+  CHECK(full_type_name() == NAMEOF_FULL_TYPE(const SomeStruct&));
+  CHECK(short_type_name() == "SomeStruct");
+#endif
+#if defined(NAMEOF_MEMBER_SUPPORTED) && NAMEOF_MEMBER_SUPPORTED
+  auto volatile member_name = &nameof::nameof_member<&SomeStruct::somefield>;
+  CHECK(member_name() == "somefield");
+#endif
+#if defined(NAMEOF_POINTER_SUPPORTED) && NAMEOF_POINTER_SUPPORTED
+  auto volatile pointer_name = &nameof::nameof_pointer<&someglobalvariable>;
+  CHECK(pointer_name() == "someglobalvariable");
+#endif
+  auto volatile pretty_name = &nameof::detail::pretty_name;
+  auto volatile to_cstring = &nameof::detail::to_cstring<5>;
+  std::string expression = "scope::value";
+  const auto name = pretty_name(expression, true);
+  CHECK(name == "value");
+  CHECK(to_cstring(name) == "value");
 }
 
 TEST_CASE("support constants") {
@@ -420,7 +951,6 @@ TEST_CASE("support constants") {
 }
 
 namespace unicode_names {
-
 enum class UnicodeIdentifiers { \u65E5\u672C\u8A9E = 1, ascii_\u65E5\u672C = 2 };
 enum class \u5217\u6319 { \u5024 = 1 };
 struct \u65E5\u672C {
@@ -429,7 +959,6 @@ struct \u65E5\u672C {
 };
 int \u5909\u6570 = 0;
 void \u95A2\u6570() {}
-
 } // namespace unicode_names
 
 TEST_CASE("Unicode identifiers") {
@@ -710,14 +1239,257 @@ TEST_CASE("CSTRING stream output") {
   REQUIRE(wide.str() == std::wstring{L"abca\0b", 6});
 }
 
+static_assert(std::is_trivially_copyable_v<::nameof::name_view>);
+static_assert(std::is_nothrow_default_constructible_v<::nameof::name_view>);
+static_assert(std::is_nothrow_constructible_v<::nameof::name_view, const ::nameof::cstring<3>&>);
+// A view of a temporary such as NAMEOF(x) would dangle.
+static_assert(!std::is_constructible_v<::nameof::name_view, ::nameof::cstring<3>>);
+static_assert(std::is_convertible_v<::nameof::name_view, ::nameof::string_view>);
+static_assert(std::is_constructible_v<::nameof::string, ::nameof::name_view>);
+static_assert(!std::is_convertible_v<::nameof::name_view, ::nameof::string>);
+static_assert(!std::is_convertible_v<::nameof::name_view, const char*>);
+
+TEST_CASE("NAME_VIEW") {
+  static constexpr ::nameof::cstring<3> storage{"abc"};
+  static constexpr ::nameof::cstring<3> other{"abd"};
+  constexpr ::nameof::name_view name = storage;
+  constexpr ::nameof::name_view next = other;
+  constexpr ::nameof::name_view empty{};
+
+  SUBCASE("storage") {
+    static_assert(name.data() == storage.data());
+    static_assert(name.size() == 3);
+    static_assert(name.length() == 3);
+    static_assert(!name.empty());
+    static_assert(empty.empty());
+    static_assert(empty.size() == 0);
+    static_assert(empty.front() == '\0');
+    static_assert(empty.back() == '\0');
+    require_cstring_contract(name, "abc");
+    require_cstring_contract(empty, "");
+    REQUIRE(empty.data() == ::nameof::name_view{}.data());
+    REQUIRE(static_cast<const char*>(name) == name.c_str());
+  }
+  SUBCASE("access") {
+    static_assert(name[0] == 'a');
+    static_assert(name.front() == 'a');
+    static_assert(name.back() == 'c');
+    static_assert(name.find_first_of('b') == 1);
+    static_assert(name.find_first_of('a', 1) == std::string_view::npos);
+    static_assert(name.find_first_of('c', 7) == std::string_view::npos);
+    static_assert(empty.find_first_of('a') == std::string_view::npos);
+    static_assert(storage.find_first_of('c') == 2);
+    static_assert(storage.find_first_of('a', 1) == std::string_view::npos);
+    static_assert(::nameof::cstring<0>{}.find_first_of('a') == std::string_view::npos);
+    REQUIRE(::nameof::string{name.begin(), name.end()} == "abc");
+    REQUIRE(::nameof::string{name.cbegin(), name.cend()} == "abc");
+    REQUIRE(::nameof::string{name.rbegin(), name.rend()} == "cba");
+    REQUIRE(::nameof::string{name.crbegin(), name.crend()} == "cba");
+    REQUIRE(empty.begin() == empty.end());
+    REQUIRE(name.str() == "abc");
+    REQUIRE(static_cast<::nameof::string>(name) == "abc");
+  }
+  SUBCASE("compare") {
+    constexpr ::nameof::name_view copy = name;
+    static_assert(copy == name);
+    static_assert(!(copy != name));
+    static_assert(name != next);
+    static_assert(name < next);
+    static_assert(name <= next);
+    static_assert(next > name);
+    static_assert(next >= name);
+    static_assert(name == storage);
+    static_assert(storage == name);
+    static_assert(name != other);
+    static_assert(other != name);
+    static_assert(name < other);
+    static_assert(other > name);
+    static_assert(name <= storage);
+    static_assert(storage <= name);
+    static_assert(name >= storage);
+    static_assert(storage >= name);
+    static_assert(storage < next);
+    static_assert(next > storage);
+    static_assert(name == ::nameof::cstring<3>{"abc"});
+    static_assert(name == "abc");
+    static_assert("abc" == name);
+    static_assert(name != "ab");
+    static_assert("ab" != name);
+    static_assert(name > "ab");
+    static_assert("ab" < name);
+    static_assert(name < "abd");
+    static_assert("abd" > name);
+    static_assert(name >= "abc");
+    static_assert("abc" <= name);
+    static_assert(name <= "abc");
+    static_assert("abc" >= name);
+    static_assert(name == ::nameof::string_view{"abc"});
+    static_assert(::nameof::string_view{"abc"} == name);
+    static_assert(empty == "");
+    static_assert(empty == ::nameof::name_view{});
+    static_assert(empty == ::nameof::cstring<0>{});
+    static_assert(empty < name);
+    static_assert(name.compare("abc") == 0);
+    static_assert(name.compare("abd") < 0);
+    REQUIRE(name == std::string{"abc"});
+    REQUIRE(std::string{"abc"} == name);
+    REQUIRE(name != std::string{"abd"});
+
+    static constexpr ::nameof::cstring<3> embedded_null{::nameof::string_view{"a\0b", 3}};
+    constexpr ::nameof::name_view embedded = embedded_null;
+    static_assert(embedded != "a");
+    static_assert(embedded == ::nameof::string_view{"a\0b", 3});
+  }
+  SUBCASE("substr") {
+    static_assert(std::is_same_v<decltype(name.substr()), ::nameof::string_view>);
+    static_assert(noexcept(name.substr(1, 1)));
+    static_assert(name.substr() == "abc");
+    static_assert(name.substr().data() == name.data());
+    static_assert(name.substr(1) == "bc");
+    static_assert(name.substr(1, 1) == "b");
+    static_assert(name.substr(1, 7) == "bc");
+    static_assert(name.substr(0, 0).empty());
+    static_assert(name.substr(3).empty());
+    static_assert(name.substr(3).data() == name.data() + 3);
+    static_assert(empty.substr().empty());
+    static_assert(empty.substr().data() == empty.data());
+  }
+  SUBCASE("find") {
+    constexpr auto npos = std::string_view::npos;
+    static constexpr ::nameof::cstring<5> repeated_storage{"ababa"};
+    constexpr ::nameof::name_view repeated = repeated_storage;
+    static_assert(name.find('a') == 0);
+    static_assert(name.find('c') == 2);
+    static_assert(name.find('a', 1) == npos);
+    static_assert(name.find('c', 7) == npos);
+    static_assert(name.find("bc") == 1);
+    static_assert(name.find("abc") == 0);
+    static_assert(name.find("abcd") == npos);
+    static_assert(name.find("ab", 1) == npos);
+    static_assert(name.find("") == 0);
+    static_assert(name.find("", 3) == 3);
+    static_assert(name.find("", 4) == npos);
+    static_assert(name.find(::nameof::string_view{"c"}, 2) == 2);
+    static_assert(name.find(name) == 0);
+    static_assert(name.find(storage) == 0);
+    static_assert(name.find(next) == npos);
+    static_assert(::nameof::name_view::npos == npos);
+    static_assert(name.find('d') == name.npos);
+    static_assert(empty.find("") == 0);
+    static_assert(empty.find('a') == npos);
+    static_assert(repeated.find("ab", 1) == 2);
+    static_assert(repeated.rfind('a') == 4);
+    static_assert(repeated.rfind('a', 3) == 2);
+    static_assert(repeated.rfind('b', 0) == npos);
+    static_assert(repeated.rfind("ab") == 2);
+    static_assert(repeated.rfind("ab", 1) == 0);
+    static_assert(repeated.rfind("aba") == 2);
+    static_assert(repeated.rfind("ababab") == npos);
+    static_assert(repeated.rfind("") == 5);
+    static_assert(repeated.rfind("", 2) == 2);
+    static_assert(repeated.rfind(name) == npos);
+    static_assert(empty.rfind("") == 0);
+    static_assert(empty.rfind('a') == npos);
+    // cstring shares the search members.
+    static_assert(::nameof::cstring<5>::npos == npos);
+    static_assert(repeated_storage.find('b', 2) == 3);
+    static_assert(repeated_storage.find("ba") == 1);
+    static_assert(repeated_storage.rfind('b') == 3);
+    static_assert(repeated_storage.rfind("ab", 1) == 0);
+    static_assert(storage.find(next) == npos);
+    static_assert(::nameof::cstring<0>{}.find("") == 0);
+    static_assert(::nameof::cstring<0>{}.rfind('a') == npos);
+    static_assert(NAMEOF(repeated_storage).find("storage") == 9);
+
+    static constexpr ::nameof::cstring<3> embedded_null{::nameof::string_view{"a\0b", 3}};
+    constexpr ::nameof::name_view embedded = embedded_null;
+    static_assert(embedded.find('\0') == 1);
+    static_assert(embedded.rfind(::nameof::string_view{"\0b", 2}) == 1);
+
+    // Every position and count must agree with std::string_view.
+    const std::string_view expected{repeated.data(), repeated.size()};
+    const std::size_t positions[] = {0, 1, 2, 3, 4, 5, 6, 7, npos};
+    for (const auto pos : positions) {
+      for (const std::string_view needle : {"", "a", "b", "c", "ab", "ba", "aba", "bab", "ababa", "ababab"}) {
+        CAPTURE(pos);
+        CAPTURE(needle);
+        REQUIRE(repeated.find(needle, pos) == expected.find(needle, pos));
+        REQUIRE(repeated.rfind(needle, pos) == expected.rfind(needle, pos));
+        REQUIRE(repeated_storage.find(needle, pos) == expected.find(needle, pos));
+        REQUIRE(repeated_storage.rfind(needle, pos) == expected.rfind(needle, pos));
+      }
+      for (const char c : {'a', 'b', 'c'}) {
+        CAPTURE(pos);
+        CAPTURE(c);
+        REQUIRE(repeated.find(c, pos) == expected.find(c, pos));
+        REQUIRE(repeated.rfind(c, pos) == expected.rfind(c, pos));
+        REQUIRE(repeated_storage.find(c, pos) == expected.find(c, pos));
+        REQUIRE(repeated_storage.rfind(c, pos) == expected.rfind(c, pos));
+      }
+      if (pos <= expected.size()) {
+        for (const auto count : positions) {
+          CAPTURE(pos);
+          CAPTURE(count);
+          REQUIRE(repeated.substr(pos, count) == expected.substr(pos, count));
+        }
+      }
+    }
+  }
+  SUBCASE("starts_with and ends_with") {
+    static_assert(name.starts_with('a'));
+    static_assert(!name.starts_with('b'));
+    static_assert(name.starts_with(""));
+    static_assert(name.starts_with("ab"));
+    static_assert(name.starts_with("abc"));
+    static_assert(!name.starts_with("abcd"));
+    static_assert(!name.starts_with("bc"));
+    static_assert(name.starts_with(storage));
+    static_assert(!name.starts_with(next));
+    static_assert(name.ends_with('c'));
+    static_assert(!name.ends_with('b'));
+    static_assert(name.ends_with(""));
+    static_assert(name.ends_with("bc"));
+    static_assert(name.ends_with("abc"));
+    static_assert(!name.ends_with("zabc"));
+    static_assert(!name.ends_with("ab"));
+    static_assert(name.ends_with(::nameof::string_view{"c"}));
+    static_assert(empty.starts_with(""));
+    static_assert(empty.ends_with(""));
+    static_assert(!empty.starts_with('\0'));
+    static_assert(!empty.ends_with('\0'));
+    static_assert(!empty.starts_with("a"));
+    static_assert(!empty.ends_with("a"));
+    static_assert(NAMEOF_ENUM_CONST(Color::BLUE).starts_with("BL"));
+    static_assert(NAMEOF_SHORT_TYPE(SomeStruct).ends_with("Struct"));
+    static_assert(storage.starts_with('a') && storage.starts_with("ab") && !storage.starts_with("abcd"));
+    static_assert(storage.ends_with('c') && storage.ends_with("bc") && !storage.ends_with("zabc"));
+    static_assert(!::nameof::cstring<0>{}.starts_with('\0') && !::nameof::cstring<0>{}.ends_with('\0'));
+    static_assert(::nameof::cstring<0>{}.starts_with("") && ::nameof::cstring<0>{}.ends_with(""));
+    static_assert(NAMEOF(storage).starts_with("st") && NAMEOF(storage).ends_with('e'));
+  }
+  SUBCASE("stream") {
+    std::ostringstream os;
+    os << std::setfill('.') << std::setw(6) << name << '|' << empty;
+    REQUIRE(os.str() == "...abc|");
+    REQUIRE(os.width() == 0);
+
+    std::wostringstream wide;
+    wide << name << empty;
+    REQUIRE(wide.str() == L"abc");
+  }
+}
+
 TEST_CASE("CSTRING_FORMAT") {
 #if defined(NAMEOF_TEST_HAS_STD_FORMAT)
   SUBCASE("std::format") {
-    using short_type_t = std::remove_cv_t<std::remove_reference_t<decltype(NAMEOF_SHORT_TYPE(SomeStruct))>>;
     constexpr auto some_struct = NAMEOF_SHORT_TYPE(SomeStruct);
+    constexpr auto expression = NAMEOF(struct_var);
     constexpr auto empty = ::nameof::cstring<0>{};
-    REQUIRE(std::is_default_constructible_v<std::formatter<short_type_t, char>>);
+    REQUIRE(std::is_default_constructible_v<std::formatter<::nameof::name_view, char>>);
+    REQUIRE(std::is_default_constructible_v<std::formatter<std::remove_const_t<decltype(expression)>, char>>);
     REQUIRE(std::is_default_constructible_v<std::formatter<::nameof::cstring<0>, char>>);
+    REQUIRE(std::format("{:>12}", expression) == "  struct_var");
+    REQUIRE(std::format("{}", ::nameof::name_view{}).empty());
     REQUIRE(std::format("{}", some_struct) == "SomeStruct");
     REQUIRE(std::format("{:^12}", some_struct) == " SomeStruct ");
     REQUIRE(std::format("{:.4}", some_struct) == "Some");
@@ -729,7 +1501,10 @@ TEST_CASE("CSTRING_FORMAT") {
 #if defined(NAMEOF_TEST_HAS_FMT_FORMAT)
   SUBCASE("fmt::format") {
     constexpr auto some_struct = NAMEOF_SHORT_TYPE(SomeStruct);
+    constexpr auto expression = NAMEOF(struct_var);
     constexpr auto empty = ::nameof::cstring<0>{};
+    REQUIRE(fmt::format("{:>12}", expression) == "  struct_var");
+    REQUIRE(fmt::format("{}", ::nameof::name_view{}).empty());
     REQUIRE(fmt::format("{}", some_struct) == "SomeStruct");
     REQUIRE(fmt::format("{:^12}", some_struct) == " SomeStruct ");
     REQUIRE(fmt::format("{:.4}", some_struct) == "Some");
@@ -855,7 +1630,7 @@ TEST_CASE("nameof_enum") {
     require_string_view_contract(blue_name, "BLUE");
     REQUIRE(nameof::nameof_enum(cm[1]) == "GREEN");
     REQUIRE(nameof::nameof_enum<const Color&>(cr) == "RED");
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<Color>(0)).empty());
+    REQUIRE(nameof::nameof_enum(static_cast<Color>(0)).empty());
 
     constexpr Numbers no = Numbers::one;
     constexpr auto no_name = nameof::nameof_enum(no);
@@ -865,9 +1640,9 @@ TEST_CASE("nameof_enum") {
 #if defined(NAMEOF_TEST_STD_REFLECTION)
     REQUIRE(nameof::nameof_enum(Numbers::many) == "many");
 #else
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(Numbers::many).empty());
+    REQUIRE(nameof::nameof_enum(Numbers::many).empty());
 #endif
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<Numbers>(0)).empty());
+    REQUIRE(nameof::nameof_enum(static_cast<Numbers>(0)).empty());
 
     constexpr Directions dr = Directions::Right;
     constexpr auto dr_name = nameof::nameof_enum(dr);
@@ -875,7 +1650,7 @@ TEST_CASE("nameof_enum") {
     REQUIRE(nameof::nameof_enum(Directions::Down) == "Down");
     REQUIRE(dr_name == "Right");
     REQUIRE(nameof::nameof_enum(Directions::Left) == "Left");
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<Directions>(0)).empty());
+    REQUIRE(nameof::nameof_enum(static_cast<Directions>(0)).empty());
 
     constexpr number nt = number::three;
     constexpr auto nt_name = nameof::nameof_enum(nt);
@@ -885,13 +1660,18 @@ TEST_CASE("nameof_enum") {
 #if defined(NAMEOF_TEST_STD_REFLECTION)
     REQUIRE(nameof::nameof_enum(number::four) == "four");
 #else
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(number::four).empty());
+    REQUIRE(nameof::nameof_enum(number::four).empty());
 #endif
-    NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum(static_cast<number>(0)).empty());
+    REQUIRE(nameof::nameof_enum(static_cast<number>(0)).empty());
 
     REQUIRE(nameof::nameof_enum(BoolEnum::Off) == "Off");
     REQUIRE(nameof::nameof_enum(BoolEnum::On) == "On");
     REQUIRE(nameof::nameof_enum(BoolRange::On) == "On");
+    REQUIRE(nameof::nameof_enum(unnamed_class_enum_holder.value) == "B");
+    REQUIRE(nameof::nameof_enum_flag(unnamed_class_enum_holder.value) == "B");
+    REQUIRE(nameof::nameof_enum_or(unnamed_class_enum_holder.value, "?") == "B");
+    REQUIRE(nameof::nameof_enum_flag(static_cast<UnnamedClassEnum>(4)).empty());
+    REQUIRE(nameof::nameof_enum_or(static_cast<UnnamedClassEnum>(4), "?") == "?");
   }
 
   SUBCASE("static storage") {
@@ -967,11 +1747,12 @@ TEST_CASE("nameof_enum_flag") {
   REQUIRE(nameof::nameof_enum_flag<const AnimalFlags&>(af) == "HasClaws");
   REQUIRE(nameof::nameof_enum_flag(AnimalFlags::EatsFish) == "EatsFish");
   REQUIRE(nameof::nameof_enum_flag(afm[1]) == "CanFly");
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(0)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(0)).empty());
   REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(1 | 2)) == "HasClaws|CanFly");
+  REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(1 | 2), '$') == "HasClaws$CanFly");
   REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(1 | 2 | 4)) == "HasClaws|CanFly|EatsFish");
   REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(1 | 0 | 8)) == "HasClaws|Endangered");
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(0)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<AnimalFlags>(0)).empty());
 
   constexpr BigFlags bf = BigFlags::A;
   auto bf_name = nameof::nameof_enum_flag(bf);
@@ -979,17 +1760,26 @@ TEST_CASE("nameof_enum_flag") {
   REQUIRE(bf_name == "A");
   REQUIRE(nameof::nameof_enum_flag(BigFlags::C) == "C");
   REQUIRE(nameof::nameof_enum_flag(bfm[1]) == "B");
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(0)).empty());
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(1 | 2)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(0)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(1 | 2)).empty());
   REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(1 | (static_cast<std::uint64_t>(0x1) << 20))) == "A|B");
   REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(1 | (static_cast<std::uint64_t>(0x1) << 20) | (static_cast<std::uint64_t>(0x1) << 63))) == "A|B|D");
   REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(1 | 0 | (static_cast<std::uint64_t>(0x1) << 40))) == "A|C");
   REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 1)) == "A|D");
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(2)).empty());
-  NAMEOF_DEBUG_REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>(2)).empty());
+  REQUIRE(nameof::nameof_enum_flag(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
 
   REQUIRE(nameof::nameof_enum_flag(BoolFlag::On) == "On");
   REQUIRE(nameof::nameof_enum_flag(static_cast<BoolFlag>(false)).empty());
+
+  REQUIRE(nameof::nameof_enum_flag(static_cast<InvertedRangeFlags>(1u | (1u << 20))) == "A|B");
+
+  // A named zero is the name of an empty mask, not a part of combinations.
+  REQUIRE(nameof::nameof_enum_flag(ZeroFlags::None) == "None");
+  REQUIRE(nameof::nameof_enum_flag(static_cast<ZeroFlags>(3)) == "A|B");
+  REQUIRE(nameof::nameof_enum_flag(static_cast<ZeroFlags>(4)).empty());
+  REQUIRE(nameof::nameof_enum_flag(ZeroOnlyFlags::None) == "None");
+  REQUIRE(nameof::nameof_enum_flag(static_cast<ZeroOnlyFlags>(1)).empty());
 }
 
 TEST_CASE("NAMEOF_ENUM") {
@@ -1001,7 +1791,7 @@ TEST_CASE("NAMEOF_ENUM") {
   REQUIRE(blue_name == "BLUE");
   require_string_view_contract(blue_name, "BLUE");
   REQUIRE(NAMEOF_ENUM(cm[1]) == "GREEN");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(static_cast<Color>(0)).empty());
+  REQUIRE(NAMEOF_ENUM(static_cast<Color>(0)).empty());
 
   constexpr Numbers no = Numbers::one;
   constexpr auto no_name = NAMEOF_ENUM(no);
@@ -1011,9 +1801,9 @@ TEST_CASE("NAMEOF_ENUM") {
 #if defined(NAMEOF_TEST_STD_REFLECTION)
   REQUIRE(NAMEOF_ENUM(Numbers::many) == "many");
 #else
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(Numbers::many).empty());
+  REQUIRE(NAMEOF_ENUM(Numbers::many).empty());
 #endif
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(static_cast<Numbers>(0)).empty());
+  REQUIRE(NAMEOF_ENUM(static_cast<Numbers>(0)).empty());
 
   constexpr Directions dr = Directions::Right;
   constexpr auto dr_name = NAMEOF_ENUM(dr);
@@ -1021,7 +1811,7 @@ TEST_CASE("NAMEOF_ENUM") {
   REQUIRE(NAMEOF_ENUM(Directions::Down) == "Down");
   REQUIRE(dr_name == "Right");
   REQUIRE(NAMEOF_ENUM(Directions::Left) == "Left");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(static_cast<Directions>(0)).empty());
+  REQUIRE(NAMEOF_ENUM(static_cast<Directions>(0)).empty());
 
   constexpr number nt = number::three;
   constexpr auto nt_name = NAMEOF_ENUM(nt);
@@ -1031,9 +1821,9 @@ TEST_CASE("NAMEOF_ENUM") {
 #if defined(NAMEOF_TEST_STD_REFLECTION)
   REQUIRE(NAMEOF_ENUM(number::four) == "four");
 #else
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(number::four).empty());
+  REQUIRE(NAMEOF_ENUM(number::four).empty());
 #endif
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM(static_cast<number>(0)).empty());
+  REQUIRE(NAMEOF_ENUM(static_cast<number>(0)).empty());
 
   REQUIRE(NAMEOF_ENUM(BoolEnum::Off) == "Off");
   REQUIRE(NAMEOF_ENUM(BoolEnum::On) == "On");
@@ -1086,11 +1876,12 @@ TEST_CASE("NAMEOF_ENUM_FLAG") {
   REQUIRE(NAMEOF_ENUM_FLAG(afm[1]) == "CanFly");
   REQUIRE(NAMEOF_ENUM_FLAG(AnimalFlags::EatsFish) == "EatsFish");
   REQUIRE(NAMEOF_ENUM_FLAG(AnimalFlags::Endangered) == "Endangered");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(0)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(0)).empty());
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(1 | 2)) == "HasClaws|CanFly");
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(1 | 2), ',') == "HasClaws,CanFly");
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(1 | 2 | 4)) == "HasClaws|CanFly|EatsFish");
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(1 | 0 | 8)) == "HasClaws|Endangered");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(0)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<AnimalFlags>(0)).empty());
 
   constexpr BigFlags bf = BigFlags::A;
   auto bf_name = NAMEOF_ENUM_FLAG(bf);
@@ -1099,13 +1890,13 @@ TEST_CASE("NAMEOF_ENUM_FLAG") {
   REQUIRE(NAMEOF_ENUM_FLAG(bfm[1]) == "B");
   REQUIRE(NAMEOF_ENUM_FLAG(BigFlags::C) == "C");
   REQUIRE(NAMEOF_ENUM_FLAG(BigFlags::D) == "D");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(0)).empty());
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(1 | 2)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(0)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(1 | 2)).empty());
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(1 | (static_cast<std::uint64_t>(0x1) << 20))) == "A|B");
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(1 | (static_cast<std::uint64_t>(0x1) << 20) | (static_cast<std::uint64_t>(0x1) << 63))) == "A|B|D");
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 1)) == "A|D");
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(2)).empty());
-  NAMEOF_DEBUG_REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>(2)).empty());
+  REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BigFlags>((static_cast<std::uint64_t>(0x1) << 63) | 2)).empty());
 
   REQUIRE(NAMEOF_ENUM_FLAG(BoolFlag::On) == "On");
   REQUIRE(NAMEOF_ENUM_FLAG(static_cast<BoolFlag>(false)).empty());
@@ -1119,6 +1910,11 @@ TEST_CASE("nameof_enum_or") {
   auto low_name = nameof::nameof_enum_or(low, "-121");
   auto high_name = nameof::nameof_enum_or(high, "121");
   auto entirely_out_of_range_name = nameof::nameof_enum_or(EntirelyOutOfRange::too_low, "fallback");
+  // nameof_enum rejects enums without names, nameof_enum_or falls back instead.
+#if !defined(NAMEOF_TEST_STD_REFLECTION)
+  REQUIRE(nameof::nameof_enum_or(ForwardDeclaredEnum{1}, "fallback") == "fallback");
+#endif
+  REQUIRE(nameof::nameof_enum_or(EmptyEnum{}, "fallback") == "fallback");
   constexpr OutOfRange oor[] = {OutOfRange::too_high, OutOfRange::too_low};
 #if defined(NAMEOF_TEST_STD_REFLECTION)
   REQUIRE(low_name == "too_low");
@@ -1182,6 +1978,7 @@ TEST_CASE("customize") {
 #if defined(NAMEOF_ENUM_SUPPORTED)
   REQUIRE(nameof::nameof_enum(CustomEnum::custom_name) == "custom enum");
   REQUIRE(nameof::nameof_enum(CustomEnum::default_name) == "default_name");
+  REQUIRE(nameof::nameof_enum_flag(CustomEnum{}) == "nothing");
   require_string_view_contract(nameof::nameof_enum(CustomEnum::custom_name), "custom enum");
   require_cstring_contract(nameof::nameof_enum<CustomEnum::custom_name>(), "custom enum");
   require_cstring_contract(NAMEOF_ENUM_CONST(CustomEnum::custom_name), "custom enum");
@@ -1202,27 +1999,89 @@ TEST_CASE("customize") {
 #if defined(NAMEOF_POINTER_SUPPORTED)
   require_cstring_contract(nameof::nameof_pointer<&custom_pointer_value>(), "custom_pointer");
   require_cstring_contract(NAMEOF_POINTER(&custom_pointer_value), "custom_pointer");
+  static_assert(NAMEOF_POINTER(static_cast<CustomNameTarget*>(nullptr)) == "custom_null");
+  require_static_cstring_api_contract(NAMEOF_POINTER(static_cast<CustomNameTarget*>(nullptr)), "custom_null");
 #endif
 }
 
+#if defined(NAMEOF_TYPE_SUPPORTED)
+template <typename T>
+constexpr ::nameof::string_view stored_short_type_name() noexcept {
+  return NAMEOF_SHORT_TYPE(T);
+}
+
+TEST_CASE("names of different lengths have one type") {
+  static_assert(std::is_same_v<decltype(NAMEOF_TYPE(int)), decltype(NAMEOF_TYPE(SomeStruct))>);
+
+  const std::variant<int, SomeStruct> variant{SomeStruct{}};
+  const auto visited = std::visit([](const auto& value) { return NAMEOF_TYPE_EXPR(value); }, variant);
+  REQUIRE(visited == NAMEOF_TYPE(SomeStruct));
+
+  const ::nameof::string_view chosen = variant.index() == 0 ? NAMEOF_TYPE(int) : NAMEOF_TYPE(SomeStruct);
+  require_string_view_contract(chosen, NAMEOF_TYPE(SomeStruct));
+
+  constexpr std::array names{NAMEOF_TYPE(int), NAMEOF_SHORT_TYPE(SomeStruct)};
+  static_assert(names[0] == "int");
+  static_assert(names[1] == "SomeStruct");
+
+  // The name has static storage, so pointers and views taken from a returned name stay valid.
+  constexpr auto name = NAMEOF_SHORT_TYPE(SomeStruct);
+  static constexpr const char* pointer = name.data();
+  REQUIRE(pointer == NAMEOF_SHORT_TYPE(SomeStruct).data());
+  require_string_view_contract(stored_short_type_name<SomeStruct>(), "SomeStruct");
+}
+#endif
+
+// Clang 18+ accepts pointers to subobjects as template arguments, but still reports the C++17 feature-test value.
+#if (defined(__cpp_nontype_template_args) && __cpp_nontype_template_args >= 201911L) || \
+    (defined(__clang__) && !defined(__apple_build_version__) && __clang_major__ >= 18 && __cplusplus >= 202002L)
+template <::nameof::name_view Name>
+struct NameTag {
+  static constexpr ::nameof::name_view name = Name;
+};
+
+static_assert(NameTag<::nameof::name_view{}>::name.empty());
+static_assert(std::is_same_v<NameTag<::nameof::name_view{}>, NameTag<::nameof::name_view{}>>);
+#  if defined(NAMEOF_TYPE_SUPPORTED)
+static_assert(NameTag<NAMEOF_TYPE(int)>::name == "int");
+static_assert(NameTag<NAMEOF_FULL_TYPE(const int&)>::name == NAMEOF_FULL_TYPE(const int&));
+static_assert(!std::is_same_v<NameTag<NAMEOF_FULL_TYPE(const int&)>, NameTag<NAMEOF_FULL_TYPE(int)>>);
+static_assert(NameTag<NAMEOF_SHORT_TYPE(SomeStruct)>::name == "SomeStruct");
+static_assert(std::is_same_v<NameTag<NAMEOF_TYPE(SomeStruct)>, NameTag<NAMEOF_TYPE(const SomeStruct&)>>);
+static_assert(!std::is_same_v<NameTag<NAMEOF_TYPE(SomeStruct)>, NameTag<NAMEOF_TYPE(int)>>);
+static_assert(!std::is_same_v<NameTag<NAMEOF_TYPE(int)>, NameTag<::nameof::name_view{}>>);
+#  endif
+#  if defined(NAMEOF_ENUM_SUPPORTED)
+static_assert(NameTag<NAMEOF_ENUM_CONST(Color::BLUE)>::name == "BLUE");
+static_assert(NameTag<NAMEOF_ENUM_CONST(CustomEnum::custom_name)>::name == "custom enum");
+static_assert(!std::is_same_v<NameTag<NAMEOF_ENUM_CONST(Color::BLUE)>, NameTag<NAMEOF_ENUM_CONST(Color::RED)>>);
+#  endif
+#  if defined(NAMEOF_MEMBER_SUPPORTED)
+static_assert(NameTag<NAMEOF_MEMBER(&SomeStruct::somefield)>::name == "somefield");
+#  endif
+#  if defined(NAMEOF_POINTER_SUPPORTED)
+static_assert(NameTag<NAMEOF_POINTER(&someglobalconstvariable)>::name == "someglobalconstvariable");
+#  endif
+#endif
+
 TEST_CASE("static cstring api contract") {
 #if defined(NAMEOF_ENUM_SUPPORTED)
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_enum<Color::BLUE>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_ENUM_CONST(Color::BLUE))>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_enum<Color::BLUE>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_ENUM_CONST(Color::BLUE)), ::nameof::name_view>);
   require_static_cstring_api_contract(nameof::nameof_enum<Color::BLUE>(), "BLUE");
   require_static_cstring_api_contract(NAMEOF_ENUM_CONST(Color::BLUE), "BLUE");
 #endif
 
 #if defined(NAMEOF_TYPE_SUPPORTED)
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_type<SomeStruct>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_full_type<SomeStruct&>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_short_type<SomeStruct>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_TYPE(SomeStruct))>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_FULL_TYPE(SomeStruct&))>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_SHORT_TYPE(SomeStruct))>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_TYPE_EXPR(struct_var))>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_FULL_TYPE_EXPR(ref_s))>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_SHORT_TYPE_EXPR(struct_var))>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_type<SomeStruct>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_full_type<SomeStruct&>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_short_type<SomeStruct>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_TYPE(SomeStruct)), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_FULL_TYPE(SomeStruct&)), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_SHORT_TYPE(SomeStruct)), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_TYPE_EXPR(struct_var)), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_FULL_TYPE_EXPR(ref_s)), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_SHORT_TYPE_EXPR(struct_var)), ::nameof::name_view>);
 
   require_static_cstring_api_contract(nameof::nameof_type<SomeStruct>(), NAMEOF_TYPE(SomeStruct));
   require_static_cstring_api_contract(nameof::nameof_full_type<SomeStruct&>(), NAMEOF_FULL_TYPE(SomeStruct&));
@@ -1236,15 +2095,15 @@ TEST_CASE("static cstring api contract") {
 #endif
 
 #if defined(NAMEOF_MEMBER_SUPPORTED)
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_member<&SomeStruct::somefield>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_MEMBER(&SomeStruct::somefield))>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_member<&SomeStruct::somefield>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_MEMBER(&SomeStruct::somefield)), ::nameof::name_view>);
   require_static_cstring_api_contract(nameof::nameof_member<&SomeStruct::somefield>(), "somefield");
   require_static_cstring_api_contract(NAMEOF_MEMBER(&SomeStruct::somefield), "somefield");
 #endif
 
 #if defined(NAMEOF_POINTER_SUPPORTED)
-  static_assert(std::is_lvalue_reference_v<decltype(nameof::nameof_pointer<&someglobalconstvariable>())>);
-  static_assert(std::is_lvalue_reference_v<decltype(NAMEOF_POINTER(&someglobalconstvariable))>);
+  static_assert(std::is_same_v<decltype(nameof::nameof_pointer<&someglobalconstvariable>()), ::nameof::name_view>);
+  static_assert(std::is_same_v<decltype(NAMEOF_POINTER(&someglobalconstvariable)), ::nameof::name_view>);
   require_static_cstring_api_contract(nameof::nameof_pointer<&someglobalconstvariable>(), "someglobalconstvariable");
   require_static_cstring_api_contract(NAMEOF_POINTER(&someglobalconstvariable), "someglobalconstvariable");
 #endif
@@ -1697,6 +2556,21 @@ TEST_CASE("short null pointer type names") {
 #endif
 }
 
+struct {
+  int value;
+} unnamed_struct_object;
+
+enum { unnamed_enum_value };
+
+TEST_CASE("short names of unnamed types") {
+  // No aliases here: MSVC names an unnamed type after the first alias that refers to it.
+  static_assert(nameof::detail::pretty_type_name(NAMEOF_TYPE_EXPR(unnamed_struct_object), true, false).empty());
+  static_assert(nameof::detail::pretty_type_name(NAMEOF_TYPE_EXPR(unnamed_enum_value), true, false).empty());
+  static_assert(nameof::nameof_enum(unnamed_enum_value) == "unnamed_enum_value");
+  static_assert(nameof::nameof_enum<unnamed_enum_value>() == "unnamed_enum_value");
+  REQUIRE(unnamed_struct_object.value == 0);
+}
+
 TEST_CASE("NAMEOF_SHORT_TYPE_EXPR") {
   constexpr auto type_name = NAMEOF_SHORT_TYPE_EXPR(struct_var);
   REQUIRE(type_name == "SomeStruct");
@@ -1757,17 +2631,17 @@ TEST_CASE("NAMEOF_FULL_TYPE_RTTI") {
   require_string_contract(ptr_name, "TestRtti::Derived&");
   require_string_contract(const_ref_name, "const TestRtti::Derived&");
   require_string_contract(volatile_ref_name, "volatile TestRtti::Derived&");
-  require_string_contract(cv_ref_name, "volatile const TestRtti::Derived&");
+  require_string_contract(cv_ref_name, "const volatile TestRtti::Derived&");
 #elif defined(_MSC_VER)
   require_string_contract(ptr_name, "struct TestRtti::Derived&");
   require_string_contract(const_ref_name, "const struct TestRtti::Derived&");
   require_string_contract(volatile_ref_name, "volatile struct TestRtti::Derived&");
-  require_string_contract(cv_ref_name, "volatile const struct TestRtti::Derived&");
+  require_string_contract(cv_ref_name, "const volatile struct TestRtti::Derived&");
 #elif defined(__GNUC__)
   require_string_contract(ptr_name, "TestRtti::Derived&");
   require_string_contract(const_ref_name, "const TestRtti::Derived&");
   require_string_contract(volatile_ref_name, "volatile TestRtti::Derived&");
-  require_string_contract(cv_ref_name, "volatile const TestRtti::Derived&");
+  require_string_contract(cv_ref_name, "const volatile TestRtti::Derived&");
 #endif
 }
 
@@ -1884,13 +2758,22 @@ TEST_CASE("NAMEOF_TYPE_RTTI demangle success") {
   require_string_contract(nameof::detail::nameof_full_type_rtti<const TestRtti::Derived&>(name), "const TestRtti::Derived&");
   require_string_contract(nameof::detail::nameof_short_type_rtti<TestRtti::Derived>(name), "Derived");
 }
+#endif
 
-TEST_CASE("NAMEOF_TYPE_RTTI demangle fallback") {
+TEST_CASE("NAMEOF_TYPE_RTTI plain name fallback") {
   require_string_contract(nameof::detail::nameof_type_rtti<void>("not_a_mangled_type"), "not_a_mangled_type");
   require_string_contract(nameof::detail::nameof_full_type_rtti<const int&>("not_a_mangled_type"), "const not_a_mangled_type&");
   require_string_contract(nameof::detail::nameof_short_type_rtti<void>("some_namespace::not_a_mangled_type"), "not_a_mangled_type");
 }
-#endif
+
+TEST_CASE("NAMEOF_TYPE_RTTI result owns its characters") {
+  std::string input{"some_namespace::type_with_a_name_longer_than_a_small_string_buffer"};
+  const auto full_name = nameof::detail::nameof_type_rtti<void>(input.c_str());
+  const auto short_name = nameof::detail::nameof_short_type_rtti<void>(input.c_str());
+  input.assign(input.size(), 'x');
+  require_string_contract(full_name, "some_namespace::type_with_a_name_longer_than_a_small_string_buffer");
+  require_string_contract(short_name, "type_with_a_name_longer_than_a_small_string_buffer");
+}
 
 #endif
 
@@ -1909,6 +2792,79 @@ struct StructWithOverloadedAddressMember {
   struct Value { Value* operator&() = delete; };
   Value field;
 };
+
+// Older MSVC spells data member pointers as offsets and needs a fake object, which requires external linkage.
+#if !defined(_MSC_VER) || defined(__clang__) || _MSC_VER >= 1944
+namespace {
+struct HiddenMembers {
+  int hidden_field;
+  void hidden_method() {}
+};
+}
+
+TEST_CASE("NAMEOF_MEMBER internal linkage") {
+  struct LocalMembers {
+    int local_field;
+  };
+  static_assert(NAMEOF_MEMBER(&HiddenMembers::hidden_field) == "hidden_field");
+  static_assert(NAMEOF_MEMBER(&HiddenMembers::hidden_method) == "hidden_method");
+  static_assert(NAMEOF_MEMBER(&LocalMembers::local_field) == "local_field");
+  REQUIRE(nameof::nameof_member<&HiddenMembers::hidden_field>() == "hidden_field");
+  REQUIRE(nameof::nameof_member<&LocalMembers::local_field>() == "local_field");
+  [] {
+    struct LambdaLocalMembers {
+      int field;
+      void method() {}
+    };
+    static_assert(NAMEOF_MEMBER(&LambdaLocalMembers::field) == "field");
+    static_assert(NAMEOF_MEMBER(&LambdaLocalMembers::method) == "method");
+  }();
+}
+#endif
+
+struct OperatorBodyScope {
+  operator int() const {
+    struct Local {
+      int field;
+      void method() {}
+    };
+    static_assert(NAMEOF_MEMBER(&Local::field) == "field");
+#if !defined(_MSC_VER) || defined(__clang__) // MSVC spells only "operator" for the enclosing scope of a local member function.
+    static_assert(NAMEOF_MEMBER(&Local::method) == "method");
+#endif
+    return 0;
+  }
+
+  void operator()() const & noexcept {
+    struct Local {
+      int field;
+    };
+    static_assert(NAMEOF_MEMBER(&Local::field) == "field");
+  }
+};
+
+TEST_CASE("operator in enclosing function scope") {
+  const OperatorBodyScope scope{};
+  REQUIRE(static_cast<int>(scope) == 0);
+  scope();
+}
+
+TEST_CASE_TEMPLATE("operator in enclosing template arguments", T,
+                   OperatorScope<&OperatorMembers::operator()>,
+                   OperatorScope<&OperatorMembers::operator<>,
+                   OperatorScope<(&OperatorMembers::operator>>)>,
+                   OperatorScope<&OperatorMembers::operator int>,
+                   OperatorScope<&OperatorMembers::operator std::string>) {
+  static_assert(NAMEOF_MEMBER(&T::field) == "field");
+  static_assert(NAMEOF_POINTER(&T::variable) == "variable");
+#if defined(_MSC_VER) && !defined(__clang__)
+  static_assert(NAMEOF_MEMBER(&T::method).empty());
+  static_assert(NAMEOF_POINTER(&T::function).empty());
+#else
+  static_assert(NAMEOF_MEMBER(&T::method) == "method");
+  static_assert(NAMEOF_POINTER(&T::function) == "function");
+#endif
+}
 
 TEST_CASE("NAMEOF_MEMBER") {
   static_assert(NAMEOF_MEMBER(&StructWithOverloadedAddressMember::field) == "field");
@@ -1936,12 +2892,17 @@ TEST_CASE("nameof_member") {
   REQUIRE(nameof::nameof_member<&QualifiedMembers::noexcept_member>() == "noexcept_member");
   REQUIRE(nameof::nameof_member<&QualifiedMembers::combined_member>() == "combined_member");
   REQUIRE(nameof::nameof_member<&QualifiedMembers::template_member<int>>() == "template_member");
-#if defined(_MSC_VER) && !defined(__clang__)
-  static_assert(nameof::nameof_member<static_cast<int SomeStruct::*>(nullptr)>().empty());
-  static_assert(nameof::nameof_member<static_cast<void (SomeStruct::*)(int)>(nullptr)>().empty());
+  static_assert(nameof::nameof_member<static_cast<int SomeStruct::*>(nullptr)>() == "nullptr");
+  static_assert(nameof::nameof_member<static_cast<void (SomeStruct::*)(int)>(nullptr)>() == "nullptr");
+  static_assert(NAMEOF_MEMBER(static_cast<int SomeStruct::*>(nullptr)) == "nullptr");
   REQUIRE(nameof::nameof_member<&OperatorMembers::operator+>().empty());
   REQUIRE(nameof::nameof_member<&OperatorMembers::operator int>().empty());
-#endif
+  REQUIRE(nameof::nameof_member<&OperatorMembers::operator unsigned int>().empty());
+  REQUIRE(nameof::nameof_member<&OperatorMembers::operator std::string>().empty());
+  REQUIRE(nameof::nameof_member<&OperatorMembers::operator()>().empty());
+  static_assert(nameof::nameof_member<&OperatorMembers::operator<>().empty());
+  static_assert(nameof::nameof_member<(&OperatorMembers::operator>>)>().empty());
+  static_assert(nameof::nameof_member<&OperatorScopeConversion::operator OperatorScope<&OperatorMembers::operator()>>().empty());
   REQUIRE(nameof::nameof_member<&Long::LL::field>() == "field");
   constexpr auto member_ptr = &SomeStruct::somefield;
   REQUIRE(nameof::nameof_member<member_ptr>() == "somefield");
@@ -1991,7 +2952,9 @@ TEST_CASE("nameof_pointer function signatures") {
   static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_pointer) == "function_returning_function_pointer");
   static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_array_pointer) == "function_returning_array_pointer");
   static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_member_pointer) == "function_returning_member_pointer");
+  // MSVC 2019 deduces decltype(&f<T>) as a function type instead of a pointer.
   static_assert(NAMEOF_POINTER(&pointer_functions::template_function<int>) == "template_function");
+  static_assert(nameof::nameof_pointer<&pointer_functions::template_function<int>>() == "template_function");
   static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_type_tag) == "function_returning_function_type_tag");
   static_assert(NAMEOF_POINTER(&pointer_functions::function_returning_function_value_tag) == "function_returning_function_value_tag");
   static_assert(NAMEOF_MEMBER(&pointer_functions::TaggedMembers::method) == "method");
@@ -2010,6 +2973,12 @@ TEST_CASE("NAMEOF_POINTER") {
   auto pointer_view = std::string_view{};
   pointer_view = NAMEOF_POINTER(&someglobalconstvariable);
   require_string_view_uses_cstring_storage(pointer_view, nameof::detail::pointer_name_v<&someglobalconstvariable>, "someglobalconstvariable");
+}
+
+unsigned long long operator""_test_literal(unsigned long long value) { return value; }
+
+TEST_CASE("nameof_pointer operators") {
+  REQUIRE(nameof::nameof_pointer<&operator""_test_literal>().empty());
 }
 
 TEST_CASE("nameof_pointer") {
